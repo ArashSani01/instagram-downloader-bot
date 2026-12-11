@@ -1,0 +1,1 @@
+"""Application utilities (foundation placeholder)."""

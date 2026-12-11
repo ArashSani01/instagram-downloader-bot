@@ -15,10 +15,17 @@ import re
 import io
 import html
 import functools
+import ipaddress
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse, unquote
+from urllib.parse import urlparse, urlsplit, parse_qs, urlencode, urlunparse, urlunsplit, unquote
+from config import get_settings
+from app.services.instagram import InstagramDownloader
+from app.utils.upload_progress import UploadProgress, send_with_progress
+
+_settings = get_settings()
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, Command
@@ -38,26 +45,31 @@ import requests
 # ==========================================
 # CONFIG
 # ==========================================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
+BOT_TOKEN = _settings.bot_token
 
-ENABLE_CLEANUP = True
-ENABLE_API = True
-ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+ENABLE_CLEANUP = _settings.enable_cleanup
+ENABLE_API = _settings.enable_api
+ADMIN_ID = _settings.admin_id
 
 # Локальный Telegram Bot API сервер (без лимита 20 МБ), опционально
-BOT_API_BASE_URL = os.environ.get("BOT_API_BASE_URL", "")
+BOT_API_BASE_URL = getattr(_settings, "bot_api_base_url", "")
+BOT_PROXY = getattr(_settings, "bot_proxy", "")
+
+
+def _downloader_proxy_options():
+    """Return proxy options for extractor libraries without exposing its value."""
+    proxy = (BOT_PROXY or "").strip()
+    return {"proxy": proxy} if proxy else {}
 
 # ==========================================
 # ADMIN PANEL (/admin)
 # Все креды задаются через переменные окружения.
 # ==========================================
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD_SALT = os.environ.get("ADMIN_PASSWORD_SALT", "")
-ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
-ADMIN_SECRET_KEY = os.environ.get("ADMIN_SECRET_KEY", "")
+ADMIN_USERNAME = _settings.admin_username
+ADMIN_PASSWORD_SALT = _settings.admin_password_salt
+ADMIN_PASSWORD_HASH = _settings.admin_password_hash
+ADMIN_SECRET_KEY = _settings.admin_secret_key
 
-CHANNEL_USERNAME = 'dreamhood'
-CHANNEL_ID = -1001929791068
 MAX_MESSAGE_LENGTH = 4096
 # Лимит загрузки Telegram Bot API — 50 МБ (локальный сервер). Больше — сжимаем до 48 МБ с запасом.
 TELEGRAM_UPLOAD_LIMIT = 50 * 1024 * 1024
@@ -77,10 +89,10 @@ DREAM_ASR_TOKEN = os.environ.get("DREAM_ASR_TOKEN", "YOUR_ASR_TOKEN")
 DREAM_ASR_MODEL = "auto"
 DREAM_ASR_LANGUAGE = "auto"
 DREAM_ASR_MAX_UPLOAD = 25 * 1024 * 1024  # MAX_UPLOAD_BYTES из /opt/dreamasr/.env
-PROMPT = """Ты делаешь краткое саммари расшифровки голосового или видеосообщения для бота. Пересказывай содержание естественно и живо, от лица того, кто говорит в сообщении: «сходил», «мне сказали», «врач посмотрел» — как если бы человек сам коротко пересказал свою историю. НЕ обращайся к читателю бота («вы», «ты» запрещены) — он может не быть автором записи, но из контекста и так понятно, что пересказывается содержимое голосового. Не вставляй искусственные обороты вроде «говорящий рассказывает» в каждый пункт. Если в сообщении несколько людей — по контексту ясно, кто что делает; собеседников называй по роли («врач», «друг», «девушка на приёме»). Правила: 1) Пойми смысл по контексту и молча исправь очевидные ошибки распознавания речи. 2) Выдели 5-10 самых важных пунктов, каждый пункт - одна ключевая мысль или факт. 3) Используй только цифры с точкой (1. 2. 3.), без вступительных фраз перед списком и без заключения после него. 4) Сохраняй хронологию, все факты, имена, числа, места и диагнозы - ничего не добавляй от себя. 5) Грубые выражения перефразируй нейтрально, не теряя смысла. 6) Всё саммари - ТОЛЬКО на русском языке. 7) Если сообщение слишком короткое или неразборчивое - одним пунктом так и напиши."""
+PROMPT = """از متن پیاده‌سازی‌شدهٔ پیام صوتی یا ویدیویی، خلاصه‌ای کوتاه، روان و طبیعی تهیه کن. خلاصه را از زبان گوینده و با حفظ زاویهٔ دید او بنویس؛ هرگز با مخاطب ربات («شما» یا «تو») صحبت نکن، چون ممکن است فرستندهٔ فایل گوینده نباشد. عبارت‌های مصنوعی مانند «گوینده توضیح می‌دهد» را بی‌دلیل تکرار نکن. اگر چند نفر صحبت می‌کنند، آن‌ها را بر اساس نقششان (مانند پزشک یا دوست) مشخص کن. دستورالعمل‌ها: ۱) منظور را از بافت گفتگو بفهم و خطاهای واضح تشخیص گفتار را بی‌سروصدا اصلاح کن. ۲) پنج تا ده نکتهٔ مهم را بنویس؛ هر نکته فقط یک فکر یا واقعیت اصلی باشد. ۳) نکته‌ها را فقط با شماره و نقطه بنویس؛ پیش‌گفتار یا نتیجه‌گیری اضافه نکن. ۴) ترتیب زمانی و همهٔ واقعیت‌ها، نام‌ها، اعداد، مکان‌ها و تشخیص‌ها را حفظ کن و چیزی از خودت اضافه نکن. ۵) عبارت‌های توهین‌آمیز را بدون تغییر معنا، خنثی و محترمانه بازنویسی کن. ۶) پاسخ را فقط به زبان فارسی بنویس. ۷) اگر پیام خیلی کوتاه یا نامفهوم است، همین موضوع را در یک نکته بیان کن."""
 
 # Промпт для кнопки "привести в порядок" — чистка расшифровки от артефактов без потери смысла
-CLEAN_PROMPT = """Ниже расшифровка голосового сообщения, полученная автоматическим распознаванием речи. В ней возможны ошибки распознавания, искажённые слова, артефакты, повторы, обрывки фраз и технический шум. Приведи текст в порядок: 1) исправь ошибки распознавания по смыслу 2) убери артефакты, мусорные повторы и технический шум 3) расставь знаки препинания, разбей текст на предложения и абзацы 4) сохрани ВСЕ факты, имена, числа и смысл — ничего не добавляй от себя и не удаляй значимую информацию 5) сохрани лицо (первое/второе/третье) и стиль говорящего 6) если фраза неразборчива, постарайся восстановить её по контексту, а если это невозможно — оставь как есть 7) верни ТОЛЬКО исправленный текст без вводных фраз, комментариев и предисловий 8) язык ответа — тот же, что в исходной расшифровке."""
+CLEAN_PROMPT = """متن پیاده‌سازی‌شدهٔ پیام صوتی را پاک‌سازی کن. ممکن است خطاهای تشخیص، واژه‌های نادرست، تکرار، جمله‌های ناتمام و نویز فنی داشته باشد. متن را با رعایت این موارد ویرایش کن: ۱) خطاهای واضح را با توجه به معنا اصلاح کن. ۲) نویز و تکرارهای بی‌فایده را حذف کن. ۳) نشانه‌گذاری و پاراگراف‌بندی را اصلاح کن. ۴) همهٔ واقعیت‌ها، نام‌ها، اعداد و معنا را حفظ کن و چیزی اضافه یا حذف نکن. ۵) زاویهٔ دید و لحن گوینده را حفظ کن. ۶) اگر بخشی نامفهوم است و از بافت قابل بازیابی نیست، همان را دست‌نخورده بگذار. ۷) فقط متن ویرایش‌شده را بدون مقدمه یا توضیح برگردان. ۸) زبان خروجی باید با زبان متن ورودی یکسان باشد."""
 
 # ==========================================
 # LOGGING & UTILS
@@ -100,6 +112,97 @@ logging.getLogger('aiogram.dispatcher').setLevel(logging.WARNING)
 logging.getLogger('aiohttp').setLevel(logging.WARNING)
 logging.getLogger('httpx').setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
+
+# File operations and cleanup share a path-level ownership registry. A cleanup
+# claim and a live operation are mutually exclusive, including parent/child
+# paths, so an expiry sweep cannot remove a directory while it is in use.
+_file_lifecycle_condition = threading.Condition(threading.RLock())
+_active_file_operations = {}
+_file_cleanup_claims = set()
+
+def _normalized_fs_path(path):
+    return os.path.normcase(os.path.abspath(os.fspath(path))) if path else None
+
+def _paths_overlap(first, second):
+    if first == second:
+        return True
+    try:
+        return os.path.commonpath((first, second)) in (first, second)
+    except (ValueError, OSError):
+        return False
+
+def _begin_file_operation(path):
+    key = _normalized_fs_path(path)
+    if not key:
+        return None
+    with _file_lifecycle_condition:
+        while any(_paths_overlap(key, claimed) for claimed in _file_cleanup_claims):
+            _file_lifecycle_condition.wait()
+        _active_file_operations[key] = _active_file_operations.get(key, 0) + 1
+    return key
+
+def _end_file_operation(key):
+    if not key:
+        return
+    with _file_lifecycle_condition:
+        count = _active_file_operations.get(key, 0)
+        if count <= 1:
+            _active_file_operations.pop(key, None)
+        else:
+            _active_file_operations[key] = count - 1
+        _file_lifecycle_condition.notify_all()
+
+def _path_is_in_use(path):
+    key = _normalized_fs_path(path)
+    if not key:
+        return False
+    with _file_lifecycle_condition:
+        return any(_paths_overlap(key, active) for active in _active_file_operations)
+
+@contextmanager
+def _claim_path_for_cleanup(path):
+    key = _normalized_fs_path(path)
+    claimed = False
+    if key:
+        with _file_lifecycle_condition:
+            if not any(_paths_overlap(key, active) for active in _active_file_operations) and not any(
+                _paths_overlap(key, other) for other in _file_cleanup_claims
+            ):
+                _file_cleanup_claims.add(key)
+                claimed = True
+    try:
+        yield claimed
+    finally:
+        if claimed:
+            with _file_lifecycle_condition:
+                _file_cleanup_claims.discard(key)
+                _file_lifecycle_condition.notify_all()
+
+def _safe_remove_file(path):
+    if not path:
+        return True
+    with _claim_path_for_cleanup(path) as claimed:
+        if not claimed:
+            return False
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+            return not os.path.exists(path)
+        except OSError:
+            return False
+
+def _safe_remove_directory(path):
+    if not path:
+        return True
+    with _claim_path_for_cleanup(path) as claimed:
+        if not claimed:
+            return False
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            return not os.path.exists(path)
+        except OSError:
+            return False
 
 _ytdlp_lock = threading.Lock()
 
@@ -296,7 +399,8 @@ class Database:
         try:
             if isinstance(file_ids, list):
                 file_id_str = json.dumps(file_ids)
-                if len(file_ids) > 1: media_type = 'carousel'
+                if len(file_ids) > 1 and not (isinstance(media_type, str) and media_type.startswith('carousel:')):
+                    media_type = 'carousel'
             else:
                 file_id_str = str(file_ids)
             
@@ -422,7 +526,11 @@ class Database:
     
     def save_downloaded_file(self, url, file_path, file_size, file_type, media_type, task_dir, cache_id=None, expires_hours=24):
         try:
-            if not os.path.exists(file_path): return None
+            if not os.path.isfile(file_path) or os.path.getsize(file_path) <= 0 or str(file_path).lower().endswith(('.part', '.ytdl')):
+                return None
+            actual_size = os.path.getsize(file_path)
+            if file_size is not None and int(file_size) > actual_size:
+                return None
             expires_at = datetime.now() + timedelta(hours=expires_hours)
             self.cursor.execute("SELECT id FROM downloaded_files WHERE url = ?", (url,))
             existing = self.cursor.fetchone()
@@ -445,7 +553,8 @@ class Database:
             result = self.cursor.fetchone()
             if result:
                 file_path, file_size, file_type, media_type, task_dir, cache_id, expires_at = result
-                if os.path.exists(file_path):
+                actual_size = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
+                if actual_size > 0 and (file_size is None or actual_size >= int(file_size)) and not str(file_path).lower().endswith(('.part', '.ytdl')):
                     return {'file_path': file_path, 'file_size': file_size, 'file_type': file_type, 'media_type': media_type, 'task_dir': task_dir, 'cache_id': cache_id}
                 else:
                     self.cursor.execute("DELETE FROM downloaded_files WHERE url = ?", (url,))
@@ -460,7 +569,8 @@ class Database:
             result = self.cursor.fetchone()
             if result:
                 file_path, file_size, file_type, media_type, task_dir, url, expires_at = result
-                if os.path.exists(file_path):
+                actual_size = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
+                if actual_size > 0 and (file_size is None or actual_size >= int(file_size)) and not str(file_path).lower().endswith(('.part', '.ytdl')):
                     return {'file_path': file_path, 'file_size': file_size, 'file_type': file_type, 'media_type': media_type, 'task_dir': task_dir, 'url': url}
                 else:
                     self.cursor.execute("DELETE FROM downloaded_files WHERE cache_id = ?", (cache_id,))
@@ -476,23 +586,75 @@ class Database:
             return True
         except Exception as e:
             return False
+
+    def delete_downloaded_file_path(self, file_path):
+        try:
+            self.cursor.execute("DELETE FROM downloaded_files WHERE file_path = ?", (file_path,))
+            self.connection.commit()
+            return True
+        except Exception:
+            return False
+
+    def delete_downloaded_file_for_task(self, url, task_dir):
+        try:
+            self.cursor.execute("DELETE FROM downloaded_files WHERE url = ? AND task_dir = ?", (url, task_dir))
+            self.connection.commit()
+            return True
+        except Exception:
+            return False
     
     def cleanup_expired_files(self):
         try:
-            self.cursor.execute("SELECT id, file_path, task_dir FROM downloaded_files WHERE expires_at < ?", (datetime.now(),))
+            now = datetime.now()
+            self.cursor.execute("SELECT id, file_path, task_dir FROM downloaded_files WHERE expires_at <= ?", (now,))
             expired = self.cursor.fetchall()
             deleted_count = 0
             for file_id, file_path, task_dir in expired:
-                try:
-                    if file_path and os.path.exists(file_path): os.remove(file_path)
-                    if task_dir and os.path.exists(task_dir): shutil.rmtree(task_dir, ignore_errors=True)
-                except: pass
+                owned_path = task_dir or file_path
+                if owned_path and _path_is_in_use(owned_path):
+                    continue
+                # Another unexpired row may still own the same task directory.
+                if task_dir:
+                    self.cursor.execute(
+                        "SELECT 1 FROM downloaded_files WHERE task_dir = ? AND id != ? AND expires_at > ? LIMIT 1",
+                        (task_dir, file_id, now),
+                    )
+                    if self.cursor.fetchone():
+                        task_dir = None
+                cleanup_root = task_dir or file_path
+                with _claim_path_for_cleanup(cleanup_root) as claimed:
+                    if not claimed:
+                        continue
+                    try:
+                        if file_path and os.path.isfile(file_path):
+                            os.remove(file_path)
+                        if task_dir and os.path.isdir(task_dir):
+                            shutil.rmtree(task_dir)
+                    except OSError:
+                        continue
+                    if (file_path and os.path.exists(file_path)) or (task_dir and os.path.exists(task_dir)):
+                        continue
                 self.cursor.execute("DELETE FROM downloaded_files WHERE id = ?", (file_id,))
                 deleted_count += 1
             self.connection.commit()
             return deleted_count
         except Exception as e:
             return 0
+
+    def get_owned_task_dirs(self):
+        """Return every task directory referenced by a local-cache row."""
+        try:
+            self.cursor.execute("SELECT DISTINCT task_dir FROM downloaded_files WHERE task_dir IS NOT NULL")
+            return {row[0] for row in self.cursor.fetchall() if row and row[0]}
+        except Exception:
+            return set()
+
+    def get_owned_file_paths(self):
+        try:
+            self.cursor.execute("SELECT DISTINCT file_path FROM downloaded_files WHERE file_path IS NOT NULL")
+            return {row[0] for row in self.cursor.fetchall() if row and row[0]}
+        except Exception:
+            return set()
     
     # ============= ADMIN HELPERS =============
     def admin_all_users(self):
@@ -804,17 +966,45 @@ HEAVY_ENCODE_SEM = threading.Semaphore(2)
 
 # Дедупликация скачиваний: один URL = одно скачивание, остальные ждут его результат.
 _download_locks = {}
-_download_locks_guard = threading.Lock()
+_download_locks_guard = threading.Condition()
 
-def _get_url_lock(key):
+@contextmanager
+def _url_lock(key):
+    """Serialize a URL while retaining the lock entry for owners and waiters."""
     with _download_locks_guard:
-        return _download_locks.setdefault(key, threading.Lock())
+        entry = _download_locks.get(key)
+        if entry is None:
+            entry = {"lock": threading.Lock(), "users": 0}
+            _download_locks[key] = entry
+        entry["users"] += 1
+        _download_locks_guard.notify_all()
+    acquired = False
+    try:
+        entry["lock"].acquire()
+        acquired = True
+        yield
+    finally:
+        if acquired:
+            entry["lock"].release()
+        with _download_locks_guard:
+            entry["users"] -= 1
+            if entry["users"] == 0 and _download_locks.get(key) is entry:
+                _download_locks.pop(key, None)
+            _download_locks_guard.notify_all()
 
 class Downloader:
     def __init__(self):
         self.base_dir = "downloads"
         if not os.path.exists(self.base_dir):
             os.makedirs(self.base_dir)
+        self.instagram = InstagramDownloader(
+            cookies_base_dir=os.path.dirname(os.path.abspath(__file__)),
+            progress_hook=self._progress_hook,
+            ytdlp_lock=_ytdlp_lock,
+            url_validator=is_supported_url,
+            proxy=BOT_PROXY,
+            logger_instance=logger,
+        )
 
     def _progress_hook(self, d):
         if d['status'] == 'downloading':
@@ -841,11 +1031,14 @@ class Downloader:
         return 'video'
 
     def download(self, url):
+        if not is_supported_url(url):
+            raise ValueError("Unsupported or invalid download URL")
+        if not url.lstrip().lower().startswith(("http://", "https://")):
+            url = "https://" + url.strip()
         # Дедупликация: если этот URL прямо сейчас качает другой поток/запрос —
         # ждём его результат и переиспользуем свежую копию, а не качаем заново.
         key = normalize_url(url)
-        lock = _get_url_lock(key)
-        with lock:
+        with _url_lock(key):
             try:
                 cached = db.get_downloaded_file(key)
                 if cached and os.path.exists(cached.get('file_path', '')):
@@ -879,27 +1072,30 @@ class Downloader:
         os.makedirs(task_dir)
 
         content_type = self.detect_content_type(url)
-        logger.info(f"Detected content type: {content_type} for {url}")
+        logger.info(f"Detected content type: {content_type} for {redact_url(url)}")
         
         try:
-            if content_type == 'photo':
+            if 'instagram.com' in url:
+                self.instagram.download(url, task_dir, content_type)
+            elif content_type == 'photo':
                 try: self._download_gallery_dl(url, task_dir)
                 except Exception as e:
-                    logger.warning(f"gallery-dl failed: {e}, trying yt-dlp...")
+                    logger.warning(f"gallery-dl failed ({type(e).__name__}), trying yt-dlp...")
                     self._download_ytdlp(url, task_dir)
             elif content_type == 'video' and ('youtube.com' in url or 'youtu.be' in url):
                 try: self._download_youtube_pytubefix(url, task_dir)
                 except Exception as e:
-                    logger.warning(f"pytubefix failed: {e}, trying yt-dlp with cookies...")
+                    logger.warning(f"pytubefix failed ({type(e).__name__}), trying yt-dlp with cookies...")
                     self._download_youtube_with_cookies(url, task_dir)
             elif content_type == 'video' and '/reel/' in url:
                 try: self._download_instagram_reel_no_cookies(url, task_dir)
                 except Exception as e:
-                    logger.warning(f"Instagram reel without cookies failed: {e}, trying with cookies...")
+                    logger.warning(f"Instagram reel without cookies failed ({type(e).__name__}), trying with cookies...")
                     self._download_instagram_reel_with_cookies(url, task_dir)
             else:
                 self._download_ytdlp(url, task_dir)
         except Exception as e:
+            logger.warning("Download extractor path failed (%s)", type(e).__name__)
             found_files =[]
             for root, dirs, filenames in os.walk(task_dir):
                 for f in filenames:
@@ -911,8 +1107,17 @@ class Downloader:
                 logger.info(f"Using {len(found_files)} files found after error")
                 return found_files, task_dir
                 
+            if _is_instagram_download_url(url) and content_type == 'photo':
+                # The Instagram gallery-dl photo extractor was already tried.
+                # Do not retry it or send a photo-only post to yt-dlp.
+                self.cleanup(task_dir)
+                raise e
             if 'instagram.com' in url or 'tiktok.com' in url or 'vt.tiktok.com' in url:
-                try: self._download_gallery_dl(url, task_dir)
+                try:
+                    if 'instagram.com' in url:
+                        self.instagram.download_gallery_fallback(url, task_dir)
+                    else:
+                        self._download_gallery_dl(url, task_dir)
                 except Exception as e2:
                     for root, dirs, filenames in os.walk(task_dir):
                         for f in filenames:
@@ -921,10 +1126,10 @@ class Downloader:
                                 if os.path.getsize(file_path) > 10 * 1024:
                                     found_files.append(file_path)
                     if not found_files:
-                        shutil.rmtree(task_dir, ignore_errors=True)
+                        self.cleanup(task_dir)
                         raise e2
             else:
-                shutil.rmtree(task_dir, ignore_errors=True)
+                self.cleanup(task_dir)
                 raise e
 
         files =[]
@@ -932,11 +1137,13 @@ class Downloader:
             for f in filenames:
                 if not (f.endswith('.part') or f.endswith('.ytdl')):
                     file_path = os.path.join(root, f)
-                    if os.path.getsize(file_path) > 10 * 1024:
+                    file_size = os.path.getsize(file_path)
+                    min_size = 0 if _is_instagram_download_url(url) and _instagram_album_media_type(file_path) else 10 * 1024
+                    if file_size > min_size:
                         files.append(file_path)
         
         if not files:
-            shutil.rmtree(task_dir, ignore_errors=True)
+            self.cleanup(task_dir)
             raise Exception("No files downloaded.")
         
         audio_files =[]
@@ -990,10 +1197,7 @@ class Downloader:
 
     def _get_cookies_file(self, url):
         base_dir = os.path.dirname(__file__)
-        if 'instagram.com' in url:
-            c_file = os.path.join(base_dir, 'ig_cookies.txt')
-            if os.path.exists(c_file): return c_file
-        elif 'youtube.com' in url or 'youtu.be' in url:
+        if 'youtube.com' in url or 'youtu.be' in url:
             c_file = os.path.join(base_dir, 'yt_cookies.txt')
             if os.path.exists(c_file): return c_file
         c_file = os.path.join(base_dir, 'cookies.txt')
@@ -1001,17 +1205,28 @@ class Downloader:
         return None
 
     def _download_gallery_dl(self, url, task_dir):
-        logger.info(f"Using gallery-dl for: {url}")
+        logger.info("Using gallery-dl for supported platform URL")
         cookies_file = self._get_cookies_file(url)
-        cmd =['gallery-dl', '--dest', task_dir, '--directory', '.', '--filename', '{category}_{id}_{num}.{extension}', url]
+        cmd =[sys.executable, '-m', 'gallery_dl', '--dest', task_dir, '--directory', '.', '--filename', '{category}_{id}_{num}.{extension}']
+        if BOT_PROXY and BOT_PROXY.strip():
+            cmd.extend(['--proxy', BOT_PROXY.strip()])
         if cookies_file:
             cmd.extend(['--cookies', cookies_file])
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        cmd.append(url)
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True)
+        except FileNotFoundError:
+            logger.error("Unable to start gallery-dl with the current Python interpreter")
+            raise
+        except subprocess.CalledProcessError:
+            logger.warning("gallery-dl started but exited with a download error")
+            raise
 
     def _get_soundcloud_metadata(self, url):
         import yt_dlp
         try:
             ydl_opts = {'quiet': True, 'no_warnings': True, 'skip_download': True, 'extract_flat': False}
+            ydl_opts.update(_downloader_proxy_options())
             cookies_file = self._get_cookies_file(url)
             if cookies_file and os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 0:
                 ydl_opts['cookiefile'] = cookies_file
@@ -1027,49 +1242,8 @@ class Downloader:
                             'description': info.get('description', '')
                         }
         except Exception as e:
-            logger.warning(f"Failed to get SoundCloud metadata: {e}")
+            logger.warning(f"Failed to get SoundCloud metadata ({type(e).__name__})")
         return None
-
-    def _download_instagram_reel_no_cookies(self, url, task_dir):
-        import yt_dlp
-        ydl_opts = {
-            'outtmpl': os.path.join(task_dir, '%(id)s.%(ext)s'),
-            'quiet': True,
-            'no_warnings': True,
-            'restrictfilenames': True,
-            'progress_hooks': [self._progress_hook],
-            'format': 'bestvideo+bestaudio/bestvideo/bestaudio/best',
-            'concurrent_fragment_downloads': 5,
-            'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'extractor_args': {'instagram': {'include_carousel': True}},
-            'writethumbnail': False,
-            'writeinfojson': False,
-        }
-        with _ytdlp_lock:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
-    
-    def _download_instagram_reel_with_cookies(self, url, task_dir):
-        import yt_dlp
-        ydl_opts = {
-            'outtmpl': os.path.join(task_dir, '%(id)s.%(ext)s'),
-            'quiet': True,
-            'no_warnings': True,
-            'restrictfilenames': True,
-            'progress_hooks':[self._progress_hook],
-            'format': 'bestvideo+bestaudio/bestvideo/bestaudio/best',
-            'concurrent_fragment_downloads': 5,
-            'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'extractor_args': {'instagram': {'include_carousel': True}},
-            'writethumbnail': False,
-            'writeinfojson': False,
-        }
-        cookies_file = self._get_cookies_file(url)
-        if cookies_file and os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 0:
-            ydl_opts['cookiefile'] = cookies_file
-        with _ytdlp_lock:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
 
     def _download_ytdlp(self, url, task_dir):
         import yt_dlp
@@ -1088,6 +1262,7 @@ class Downloader:
             'file_access_retries': 5,
             'extractor_retries': 5,
         }
+        ydl_opts.update(_downloader_proxy_options())
         
         if 'soundcloud.com' in url:
             ydl_opts['format'] = 'bestaudio/best'
@@ -1098,9 +1273,6 @@ class Downloader:
             ydl_opts['format'] = 'bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best'
             ydl_opts['extractor_args'] = {'youtube': {'player_client': ['android', 'ios', 'web'], 'player_skip':['webpage', 'configs']}}
             ydl_opts['user_agent'] = 'Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
-        elif 'instagram.com' in url:
-            ydl_opts['format'] = 'bestvideo+bestaudio/best'
-            ydl_opts['user_agent'] = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Mobile/15E148 Safari/604.1'
         elif 'tiktok.com' in url or 'vt.tiktok.com' in url:
             ydl_opts['format'] = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best'
         else:
@@ -1126,6 +1298,7 @@ class Downloader:
             'extractor_args': {'youtube': {'player_client':['android', 'ios', 'web'], 'player_skip':['webpage', 'configs'], 'skip':['dash', 'hls']}},
             'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         }
+        ydl_opts.update(_downloader_proxy_options())
         cookies_file = self._get_cookies_file(url)
         if cookies_file and os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 0:
             ydl_opts['cookiefile'] = cookies_file
@@ -1137,7 +1310,13 @@ class Downloader:
         from pytubefix import YouTube
         from pytubefix.exceptions import VideoUnavailable, RegexMatchError, BotDetection
         
-        yt = YouTube(url, use_oauth=True, allow_oauth_cache=True)
+        youtube_options = {'use_oauth': True, 'allow_oauth_cache': True}
+        if BOT_PROXY and BOT_PROXY.strip():
+            youtube_options['proxies'] = {
+                'http': BOT_PROXY.strip(),
+                'https': BOT_PROXY.strip(),
+            }
+        yt = YouTube(url, **youtube_options)
         progressive_streams = list(yt.streams.filter(file_extension='mp4', progressive=True))
         if progressive_streams:
             filtered =[s for s in progressive_streams if s.resolution and int(s.resolution.replace('p', '')) <= 1080]
@@ -1178,9 +1357,7 @@ class Downloader:
         raise Exception("No suitable streams found")
 
     def cleanup(self, task_dir):
-        if task_dir and os.path.exists(task_dir):
-            try: shutil.rmtree(task_dir, ignore_errors=False)
-            except: shutil.rmtree(task_dir, ignore_errors=True)
+        _safe_remove_directory(task_dir)
 
     def _run_ffmpeg_with_nice(self, cmd):
         if os.name != 'nt': cmd = ['nice', '-n', '10'] + cmd
@@ -1432,7 +1609,7 @@ def _get_site_html():
         with open(html_path, 'r', encoding='utf-8') as f:
             return f.read()
     except Exception:
-        return "<html><body><h1>dreamDownloader</h1><p>Сайт временно недоступен.</p></body></html>"
+        return "<html><body><h1>dreamDownloader</h1><p>وب‌سایت موقتاً در دسترس نیست.</p></body></html>"
 
 def _register_api_task(task_dir):
     task_id = os.path.basename(task_dir)
@@ -1443,15 +1620,106 @@ def _register_api_task(task_dir):
 def _cleanup_api_tasks():
     now = time.time()
     with _API_TASKS_LOCK:
-        expired = [tid for tid, t in _API_TASKS.items() if t['expires'] < now]
-        for tid in expired:
-            shutil.rmtree(_API_TASKS.pop(tid)['dir'], ignore_errors=True)
+        expired = [(tid, task) for tid, task in _API_TASKS.items() if task['expires'] < now]
+    for tid, task in expired:
+        if _safe_remove_directory(task['dir']):
+            with _API_TASKS_LOCK:
+                if _API_TASKS.get(tid) is task:
+                    _API_TASKS.pop(tid, None)
 
 def _media_type_for_file(path):
     ext = os.path.splitext(path)[1].lower()
     if ext in ('.jpg', '.jpeg', '.png', '.webp', '.gif'): return 'photo'
     if ext in ('.mp3', '.m4a', '.aac', '.ogg', '.wav', '.opus', '.flac', '.oga'): return 'audio'
     return 'video'
+
+def _instagram_album_media_type(path):
+    """Return Telegram album media type for supported Instagram image/video files."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.jpg', '.jpeg', '.png', '.webp'):
+        return 'photo'
+    if ext in ('.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi'):
+        return 'video'
+    return None
+
+def _is_instagram_download_url(url):
+    try:
+        hostname = (urlsplit(url).hostname or '').lower().rstrip('.')
+    except (TypeError, ValueError):
+        return False
+    return hostname == 'instagram.com' or hostname.endswith('.instagram.com')
+
+def _natural_media_path_key(path):
+    """Sort extractor sequence numbers numerically while keeping stable names."""
+    pieces = re.split(r'(\d+)', os.path.basename(path).lower())
+    natural_name = tuple((0, int(piece)) if piece.isdigit() else (1, piece) for piece in pieces)
+    return natural_name, os.path.normcase(path)
+
+def _chunk_telegram_media(items, max_size=10):
+    """Split media groups into Telegram-valid chunks of two through ten items."""
+    if max_size < 2:
+        raise ValueError('Telegram media group chunks must allow at least two items')
+    chunks = []
+    offset = 0
+    while len(items) - offset > max_size:
+        remaining = len(items) - offset
+        chunk_size = max_size - 1 if remaining - max_size == 1 else max_size
+        chunks.append(items[offset:offset + chunk_size])
+        offset += chunk_size
+    if offset < len(items):
+        chunks.append(items[offset:])
+    return chunks
+
+def _encode_carousel_media_types(media_types):
+    """Store ordered photo/video kinds in the existing cache type column."""
+    normalized = tuple(media_types)
+    if len(normalized) < 2 or any(kind not in ('photo', 'video') for kind in normalized):
+        return 'carousel'
+    return 'carousel:' + ','.join(normalized)
+
+def _cached_media_types(media_type, item_count):
+    """Read new typed carousel records and preserve legacy homogeneous records."""
+    if isinstance(media_type, str) and media_type.startswith('carousel:'):
+        item_types = media_type.partition(':')[2].split(',')
+        if len(item_types) == item_count and all(kind in ('photo', 'video') for kind in item_types):
+            return item_types
+    fallback = 'video' if media_type == 'video' else 'audio' if media_type == 'audio' else 'photo'
+    return [fallback] * item_count
+
+def _build_cached_inline_results(result_id, file_ids, media_type, caption, cache_id, bot_username):
+    item_types = _cached_media_types(media_type, len(file_ids))
+    results = []
+    for index, file_id in enumerate(file_ids):
+        result_id_for_item = result_id if len(file_ids) == 1 else f'{result_id}_{index}'
+        item_caption = caption if index == 0 else None
+        if item_types[index] == 'video':
+            results.append(InlineQueryResultCachedVideo(
+                id=result_id_for_item,
+                video_file_id=file_id,
+                title=f"ویدیو {index + 1}" if len(file_ids) > 1 else "ویدیو",
+                description=item_caption,
+                reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username)
+                if cache_id and index == 0 else None,
+            ))
+        elif item_types[index] == 'audio':
+            results.append(InlineQueryResultCachedAudio(
+                id=result_id_for_item, audio_file_id=file_id, caption=item_caption,
+            ))
+        else:
+            results.append(InlineQueryResultCachedPhoto(
+                id=result_id_for_item,
+                photo_file_id=file_id,
+                title=f"تصویر {index + 1}" if len(file_ids) > 1 else "تصویر",
+                description=item_caption,
+            ))
+    return results
+
+def _copy_file_tracked(source, destination):
+    operation = _begin_file_operation(source)
+    try:
+        shutil.copy2(source, destination)
+    finally:
+        _end_file_operation(operation)
 
 def _extract_wav(input_path, output_dir):
     wav_path = os.path.join(output_dir, "audio_16k.wav")
@@ -1469,12 +1737,14 @@ def site_index():
 @app.route('/api/download', methods=['POST'])
 def api_download():
     data = _flask_request.get_json(silent=True) or {}
+    if not _accepting_work:
+        return _jsonify({'success': False, 'error': 'سرویس در حال خاموش‌شدن است.'}), 503
     url = (data.get('url') or '').strip()
     fmt = (data.get('format') or 'original').strip().lower()
     if not url:
-        return _jsonify({'success': False, 'error': 'Укажите ссылку (url)'}), 400
+        return _jsonify({'success': False, 'error': 'لطفاً پیوند را وارد کنید (url).'}), 400
     if not is_supported_url(url):
-        return _jsonify({'success': False, 'error': 'Ссылка не поддерживается. Поддерживаются: Instagram, TikTok, YouTube, SoundCloud'}), 400
+        return _jsonify({'success': False, 'error': 'این پیوند پشتیبانی نمی‌شود. سرویس از Instagram، TikTok، YouTube و SoundCloud پشتیبانی می‌کند.'}), 400
     if not url.startswith(('http://', 'https://')):
         url = 'https://' + url
     normalized_url = normalize_url(url)
@@ -1485,36 +1755,48 @@ def api_download():
     except: pass
     task_dir = os.path.join(api_root, "api_" + str(uuid.uuid4()))
     dl_task_dir = None
+    api_operation = None
+    download_operation = None
+    saved_local_path = None
+    downloaded_paths = []
+    downloaded_source_dir = None
+    registered_api_task_id = None
+    api_success = False
     try:
         os.makedirs(task_dir, exist_ok=True)
+        api_operation = _begin_file_operation(task_dir)
         cache_hit = False
         self_file = _resolve_self_api_file(url)
         cached = None if self_file else db.get_downloaded_file(normalized_url)
         if self_file:
-            shutil.copy2(self_file, os.path.join(task_dir, os.path.basename(self_file)))
+            _copy_file_tracked(self_file, os.path.join(task_dir, os.path.basename(self_file)))
             cache_hit = True
-            logger.info(f"API download SELF FILE: {normalized_url}")
+            logger.info(f"API download SELF FILE: {redact_url(normalized_url)}")
         elif cached and os.path.exists(cached.get('file_path', '')):
             src = cached['file_path']
-            shutil.copy2(src, os.path.join(task_dir, os.path.basename(src)))
+            _copy_file_tracked(src, os.path.join(task_dir, os.path.basename(src)))
             cache_hit = True
-            logger.info(f"API download CACHE HIT: {normalized_url}")
+            logger.info(f"API download CACHE HIT: {redact_url(normalized_url)}")
         else:
             tg_src = None
             try:
                 row = db.get_cached_file(normalized_url)
                 if row and row[1] in ('video', 'audio') and len(row[0]) == 1:
                     tg_src = _tg_fetch_cached_file(row[0][0], task_dir)
-                    logger.info(f"API download TG CACHE HIT: {normalized_url}")
+                    logger.info(f"API download TG CACHE HIT: {redact_url(normalized_url)}")
             except Exception as e:
-                logger.warning(f"TG cache fetch failed ({type(e).__name__}: {str(e)[:120]}), качаю с оригинала")
+                # HTTP client errors may contain credential-bearing Telegram URLs.
+                logger.warning(f"TG cache fetch failed ({type(e).__name__}), качаю с оригинала")
                 tg_src = None
             if tg_src:
                 cache_hit = True
             else:
-                files, dl_task_dir = get_downloader().download(url)
+                files, dl_task_dir = _download_via_lifecycle(normalized_url, url)
                 if not files:
                     raise Exception("Не удалось скачать файл")
+                downloaded_paths = list(files)
+                download_operation = _begin_file_operation(dl_task_dir)
+                downloaded_source_dir = dl_task_dir
                 # API и бот используют одну локальную копию через downloaded_files.
                 for f in files:
                     if not os.path.exists(f):
@@ -1523,9 +1805,10 @@ def api_download():
                     dest = os.path.join(task_dir, base)
                     if os.path.exists(dest):
                         dest = os.path.join(task_dir, f"{uuid.uuid4().hex}_{base}")
-                    shutil.move(f, dest)
-                if dl_task_dir and os.path.exists(dl_task_dir) and os.path.abspath(dl_task_dir) != os.path.abspath(task_dir):
-                    shutil.rmtree(dl_task_dir, ignore_errors=True)
+                    _copy_file_tracked(f, dest)
+                if dl_task_dir and os.path.abspath(dl_task_dir) != os.path.abspath(task_dir):
+                    _end_file_operation(download_operation)
+                    download_operation = None
         results = []
         for name in sorted(os.listdir(task_dir)):
             fp = os.path.join(task_dir, name)
@@ -1548,6 +1831,9 @@ def api_download():
                 task_dir,
                 expires_hours=2,
             )
+            saved_local_path = original['path']
+        if downloaded_source_dir and downloaded_source_dir != task_dir:
+            _safe_remove_directory(downloaded_source_dir)
         # Конвертация по запросу
         if fmt in ('mp3', 'voice', 'note'):
             src = next((r for r in results if r['type'] in ('video', 'audio')), None)
@@ -1564,17 +1850,30 @@ def api_download():
                 except Exception as e:
                     logger.warning(f"API convert to {fmt} failed: {e}")
         task_id = _register_api_task(task_dir)
+        registered_api_task_id = task_id
         out = []
         for r in results:
             out.append({'name': r['name'], 'type': r['type'], 'size': r['size'],
                         'url': f"/api/file/{task_id}/{_url_quote(os.path.basename(r['path']))}"})
+        api_success = True
         return _jsonify({'success': True, 'task_id': task_id, 'files': out, 'cached': cache_hit})
     except Exception as e:
-        shutil.rmtree(task_dir, ignore_errors=True)
-        if dl_task_dir and os.path.exists(dl_task_dir):
-            shutil.rmtree(dl_task_dir, ignore_errors=True)
-        logger.error(f"API download error: {e}", exc_info=True)
-        return _jsonify({'success': False, 'error': str(e)[:300]}), 422
+        logger.error(f"API download error ({type(e).__name__})")
+        return _jsonify({'success': False, 'error': 'دانلود انجام نشد.'}), 422
+    finally:
+        _end_file_operation(download_operation)
+        _end_file_operation(api_operation)
+        if not api_success:
+            if registered_api_task_id:
+                with _API_TASKS_LOCK:
+                    _API_TASKS.pop(registered_api_task_id, None)
+            if saved_local_path:
+                db.delete_downloaded_file_path(saved_local_path)
+            for downloaded_path in downloaded_paths:
+                db.delete_downloaded_file_path(downloaded_path)
+            _safe_remove_directory(task_dir)
+            if dl_task_dir and os.path.exists(dl_task_dir):
+                _safe_remove_directory(dl_task_dir)
 
 @app.route('/api/file/<task_id>/<path:filename>')
 def api_file(task_id, filename):
@@ -1582,18 +1881,29 @@ def api_file(task_id, filename):
     with _API_TASKS_LOCK:
         task = _API_TASKS.get(task_id)
     if not task:
-        return _jsonify({'success': False, 'error': 'Файл не найден или устарел'}), 404
+        return _jsonify({'success': False, 'error': 'فایل پیدا نشد یا مهلت دسترسی به آن تمام شده است.'}), 404
     file_path = os.path.join(task['dir'], filename)
     if not os.path.exists(file_path):
-        return _jsonify({'success': False, 'error': 'Файл не найден'}), 404
-    return _send_file(file_path, as_attachment=True, download_name=filename)
+        return _jsonify({'success': False, 'error': 'فایل پیدا نشد.'}), 404
+    operation = _begin_file_operation(task['dir'])
+    try:
+        response = _send_file(file_path, as_attachment=True, download_name=filename)
+        response.call_on_close(lambda: _end_file_operation(operation))
+        return response
+    except Exception:
+        _end_file_operation(operation)
+        raise
 
 @app.route('/api/transcribe', methods=['POST'])
 def api_transcribe():
+    if not _accepting_work:
+        return _jsonify({'success': False, 'error': 'سرویس در حال خاموش‌شدن است.'}), 503
     wav_path = None
     tmp_dir = os.path.join("downloads", "api_" + str(uuid.uuid4()))
+    file_operation = None
     try:
         os.makedirs(tmp_dir, exist_ok=True)
+        file_operation = _begin_file_operation(tmp_dir)
         text = ""
         upload = _flask_request.files.get('file')
         if upload and upload.filename:
@@ -1604,65 +1914,28 @@ def api_transcribe():
         else:
             data = _flask_request.get_json(silent=True) or {}
             url = (data.get('url') or '').strip()
-            if not url:
-                return _jsonify({'success': False, 'error': 'Прикрепите файл или передайте url'}), 400
-            if not url.startswith(('http://', 'https://')):
-                url = 'https://' + url
-            normalized_url = normalize_url(url)
-            input_path = _resolve_self_api_file(url)
-            if input_path:
-                logger.info(f"API transcribe SELF FILE: {normalized_url}")
-                cached = None
-            else:
-                cached = db.get_downloaded_file(normalized_url)
-            if not input_path and cached and os.path.exists(cached.get('file_path', '')):
-                input_path = cached['file_path']
-                logger.info(f"API transcribe CACHE HIT: {normalized_url}")
-            else:
-                try:
-                    row = db.get_cached_file(normalized_url)
-                    if row and row[1] in ('video', 'audio') and len(row[0]) == 1:
-                        input_path = _tg_fetch_cached_file(row[0][0], tmp_dir)
-                        logger.info(f"API transcribe TG CACHE HIT: {normalized_url}")
-                except Exception as e:
-                    logger.warning(f"TG cache fetch failed ({type(e).__name__}: {str(e)[:120]})")
-            if not input_path:
-                files, downloaded_task_dir = get_downloader().download(url)
-                if not files:
-                    raise Exception("Не удалось скачать файл")
-                input_path = next((f for f in files if _media_type_for_file(f) in ('video', 'audio')), None)
-                if not input_path:
-                    raise Exception("Не найдено аудио/видео по ссылке")
-                db.save_downloaded_file(
-                    normalized_url,
-                    input_path,
-                    os.path.getsize(input_path),
-                    os.path.splitext(input_path)[1].lower(),
-                    _media_type_for_file(input_path),
-                    downloaded_task_dir,
-                    expires_hours=2,
-                )
-            # dreamASR сам конвертирует форматы — WAV-экстракция нужна только локальному режиму
-            wav_path = None if _stt_api_enabled() else _extract_wav(input_path, tmp_dir)
-            text = transcribe_audio_segments(wav_path or input_path)
+            if url:
+                return _jsonify({'success': False, 'error': 'پیاده‌سازی گفتار از طریق پیوند غیرفعال است؛ لطفاً فایل رسانه‌ای بارگذاری کنید.'}), 400
+            return _jsonify({'success': False, 'error': 'لطفاً یک فایل صوتی یا ویدیویی پیوست کنید.'}), 400
         if not text or not text.strip():
-            return _jsonify({'success': False, 'error': 'Не удалось распознать речь'}), 422
+            return _jsonify({'success': False, 'error': 'تشخیص گفتار انجام نشد.'}), 422
         return _jsonify({'success': True, 'text': text})
     except Exception as e:
-        logger.error(f"API transcribe error: {e}", exc_info=True)
-        return _jsonify({'success': False, 'error': str(e)[:300]}), 422
+        logger.error(f"API transcribe error ({type(e).__name__})")
+        return _jsonify({'success': False, 'error': 'پیاده‌سازی گفتار انجام نشد.'}), 422
     finally:
         if wav_path and os.path.exists(wav_path):
             try: os.remove(wav_path)
             except: pass
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _end_file_operation(file_operation)
+        _safe_remove_directory(tmp_dir)
 
 @app.route('/api/summarize', methods=['POST'])
 def api_summarize():
     data = _flask_request.get_json(silent=True) or {}
     text = (data.get('text') or '').strip()
     if not text:
-        return _jsonify({'success': False, 'error': 'Передайте текст (text)'}), 400
+        return _jsonify({'success': False, 'error': 'لطفاً متن را وارد کنید (text).'}), 400
     try:
         summary = asyncio.run(generate_summary(text))
         if summary.startswith("❌"):
@@ -1676,7 +1949,7 @@ def api_clean():
     data = _flask_request.get_json(silent=True) or {}
     text = (data.get('text') or '').strip()
     if not text:
-        return _jsonify({'success': False, 'error': 'Передайте текст (text)'}), 400
+        return _jsonify({'success': False, 'error': 'لطفاً متن را وارد کنید (text).'}), 400
     try:
         cleaned = asyncio.run(generate_clean_text(text))
         if cleaned.startswith("❌"):
@@ -1690,9 +1963,9 @@ def api_qr_make():
     data = _flask_request.get_json(silent=True) or {}
     text = (data.get('text') or '').strip()
     if not text:
-        return _jsonify({'success': False, 'error': 'Передайте текст (text)'}), 400
+        return _jsonify({'success': False, 'error': 'لطفاً متن را وارد کنید (text).'}), 400
     if len(text) > 2000:
-        return _jsonify({'success': False, 'error': 'Слишком длинный текст (максимум 2000 символов)'}), 400
+        return _jsonify({'success': False, 'error': 'متن بیش از حد طولانی است (حداکثر ۲۰۰۰ نویسه).'}), 400
     try:
         buf = generate_qr_code(text)
         try: db.save_activity(0, 'qr-make', source='api', text=text[:2000])
@@ -1705,12 +1978,14 @@ def api_qr_make():
 def api_qr_decode():
     upload = _flask_request.files.get('file')
     if not upload or not upload.filename:
-        return _jsonify({'success': False, 'error': 'Прикрепите изображение с QR-кодом'}), 400
+        data = _flask_request.get_json(silent=True) or {}
+        message = 'خواندن کد QR از طریق پیوند غیرفعال است؛ لطفاً تصویر را بارگذاری کنید.' if data.get('url') else 'لطفاً تصویر دارای کد QR را پیوست کنید.'
+        return _jsonify({'success': False, 'error': message}), 400
     try:
         data = upload.read()
         text = decode_qr_code(data)
         if not text:
-            return _jsonify({'success': False, 'error': 'QR-код не распознан'}), 422
+            return _jsonify({'success': False, 'error': 'کد QR شناسایی نشد.'}), 422
         try: db.save_activity(0, 'qr-decode', source='api', text=text[:2000])
         except: pass
         return _jsonify({'success': True, 'text': text})
@@ -1747,7 +2022,7 @@ def _admin_require(f):
     def wrapper(*args, **kwargs):
         if not _admin_login_ok():
             if _flask_request.path.startswith('/admin/api/'):
-                return _jsonify({'success': False, 'error': 'Требуется авторизация'}), 401
+                return _jsonify({'success': False, 'error': 'نیاز به ورود دارید.'}), 401
             return _flask_redirect('/admin/login')
         return f(*args, **kwargs)
     return wrapper
@@ -1778,11 +2053,11 @@ def admin_login():
             _flask_session.permanent = True
             _flask_session['admin_logged_in'] = True
             return _flask_redirect('/admin')
-        return _flask_response('<h2 style="font-family:Inter,sans-serif">Неверный логин или пароль. <a href="/admin/login">Попробовать снова</a></h2>', 401)
+        return _flask_response('<h2 style="font-family:Inter,sans-serif">نام کاربری یا گذرواژه نادرست است. <a href="/admin/login">دوباره تلاش کنید</a></h2>', 401)
     return _flask_response('''
-    <html><head><meta charset="utf-8"><title>Вход · Админка</title>
+    <html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>ورود · پنل مدیریت</title>
     <style>
-      body{font-family:Inter,system-ui,sans-serif;background:#fff;color:#212121;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+      body{font-family:Tahoma,Arial,system-ui,sans-serif;direction:rtl;text-align:right;background:#fff;color:#212121;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
       .box{width:320px;border:1px solid #e0e0e0;padding:32px;border-radius:0}
       h1{font-size:20px;font-weight:600;margin:0 0 4px}
       p{color:#6b6b6b;font-size:13px;margin:0 0 20px}
@@ -1792,11 +2067,11 @@ def admin_login():
       .err{color:#c62828;font-size:13px;margin-bottom:12px}
     </style></head><body>
     <form method="post" class="box">
-      <h1>Downloader Admin</h1>
-      <p>Войдите, чтобы управлять системой</p>
-      <input type="text" name="username" placeholder="Логин" autocomplete="username" required>
-      <input type="password" name="password" placeholder="Пароль" autocomplete="current-password" required>
-      <button type="submit">Войти</button>
+      <h1>پنل مدیریت dreamDownloader</h1>
+      <p>برای مدیریت سامانه وارد شوید.</p>
+      <input type="text" name="username" placeholder="نام کاربری" autocomplete="username" required>
+      <input type="password" name="password" placeholder="گذرواژه" autocomplete="current-password" required>
+      <button type="submit">ورود</button>
     </form>
     </body></html>''', mimetype='text/html; charset=utf-8')
 
@@ -1828,7 +2103,7 @@ def admin_api_users():
 def admin_api_user(tg_id):
     user = db.admin_user(tg_id)
     if not user:
-        return _jsonify({'success': False, 'error': 'Пользователь не найден'}), 404
+        return _jsonify({'success': False, 'error': 'کاربر پیدا نشد.'}), 404
     downloads = db.admin_user_downloads(tg_id)
     return _jsonify({'success': True, 'user': user, 'downloads': downloads})
 
@@ -1848,7 +2123,7 @@ def admin_api_downloads():
 def admin_api_download(cache_id):
     row = db.get_file_by_id(cache_id)
     if not row:
-        return _jsonify({'success': False, 'error': 'Не найдено'}), 404
+        return _jsonify({'success': False, 'error': 'موردی پیدا نشد.'}), 404
     file_ids, media_type = row
     return _jsonify({'success': True, 'cache_id': cache_id, 'media_type': media_type, 'count': len(file_ids)})
 
@@ -1912,7 +2187,7 @@ def admin_api_activity(act_id):
     rows = db.admin_activities(limit=500, offset=0)
     row = next((r for r in rows if r['id'] == act_id), None)
     if not row:
-        return _jsonify({'success': False, 'error': 'Не найдено'}), 404
+        return _jsonify({'success': False, 'error': 'موردی پیدا نشد.'}), 404
     return _jsonify({'success': True, 'activity': row})
 
 @app.route('/admin/activity/<int:act_id>')
@@ -1921,7 +2196,7 @@ def admin_activity_file(act_id):
     rows = db.admin_activities(limit=500, offset=0)
     row = next((r for r in rows if r['id'] == act_id), None)
     if not row or not row.get('file_id'):
-        return _jsonify({'success': False, 'error': 'Файл недоступен'}), 404
+        return _jsonify({'success': False, 'error': 'فایل در دسترس نیست.'}), 404
     return _admin_stream_telegram(row['file_id'], f'activity_{act_id}', as_attachment=False)
 
 @app.route('/admin/voice/<int:trid>')
@@ -1929,7 +2204,7 @@ def admin_activity_file(act_id):
 def admin_voice(trid):
     row = db.admin_transcription_by_id(trid)
     if not row or not row.get('file_id'):
-        return _jsonify({'success': False, 'error': 'Аудио недоступно'}), 404
+        return _jsonify({'success': False, 'error': 'فایل صوتی در دسترس نیست.'}), 404
     return _admin_stream_telegram(row['file_id'], f'voice_{trid}', as_attachment=False)
 
 @app.route('/admin/avatar/<int:tg_id>')
@@ -1952,7 +2227,7 @@ def admin_avatar(tg_id):
                         await ab.download_file(f.file_path, path)
                         return True
                 except Exception as e:
-                    logger.warning(f"avatar fetch failed: {e}")
+                    logger.warning("avatar fetch failed (%s)", type(e).__name__)
                 finally:
                     try: await ab.session.close()
                     except: pass
@@ -1961,7 +2236,7 @@ def admin_avatar(tg_id):
             if not ok or not os.path.exists(path):
                 return _flask_response(_admin_svg_avatar(tg_id), mimetype='image/svg+xml')
         except Exception as e:
-            logger.warning(f"avatar error: {e}")
+            logger.warning("avatar error (%s)", type(e).__name__)
             return _flask_response(_admin_svg_avatar(tg_id), mimetype='image/svg+xml')
     return _flask_response(open(path, 'rb').read(), mimetype='image/jpeg')
 
@@ -1989,7 +2264,7 @@ async def _admin_async_download_telegram(file_id, dest_path):
             await ab.download_file(f.file_path, dest_path)
         return ext
     except Exception as e:
-        logger.warning(f"telegram fetch {file_id} failed: {e}")
+        logger.warning(f"telegram fetch failed ({type(e).__name__})")
         return None
     finally:
         try: await ab.session.close()
@@ -2000,20 +2275,20 @@ async def _admin_async_download_telegram(file_id, dest_path):
 def admin_thumb(cache_id):
     row = db.get_file_by_id(cache_id)
     if not row:
-        return _jsonify({'success': False, 'error': 'Not found'}), 404
+        return _jsonify({'success': False, 'error': 'موردی پیدا نشد.'}), 404
     file_ids, media_type = row
     index = int(_flask_request.args.get('index', 0))
     if index >= len(file_ids):
         index = 0
     sub = _admin_media_paths(cache_id)
     if media_type == 'audio':
-        return _flask_response(_admin_thumb_placeholder('Аудио'), mimetype='image/svg+xml')
-    if media_type in ('photo', 'carousel'):
+        return _flask_response(_admin_thumb_placeholder('صوت'), mimetype='image/svg+xml')
+    if media_type in ('photo', 'carousel') or (isinstance(media_type, str) and media_type.startswith('carousel:')):
         thumb = os.path.join(sub, f'thumb_{cache_id}_{index}.jpg')
         if not os.path.exists(thumb):
             ext = _admin_fetch_telegram_to(file_ids[index], thumb, allow_image=True)
             if not ext:
-                return _jsonify({'success': False, 'error': 'fetch failed'}), 502
+                return _jsonify({'success': False, 'error': 'دریافت فایل انجام نشد.'}), 502
         return _flask_response(open(thumb, 'rb').read(), mimetype='image/jpeg')
     # video -> prefer local cached file, else extract frame via ffmpeg
     sub = _admin_media_paths(cache_id)
@@ -2035,7 +2310,7 @@ def admin_thumb(cache_id):
 def admin_media(cache_id):
     row = db.get_file_by_id(cache_id)
     if not row:
-        return _jsonify({'success': False, 'error': 'Not found'}), 404
+        return _jsonify({'success': False, 'error': 'موردی پیدا نشد.'}), 404
     file_ids, media_type = row
     index = int(_flask_request.args.get('index', 0))
     if index >= len(file_ids):
@@ -2058,7 +2333,7 @@ def _admin_fetch_telegram_to(file_id, dest_path, allow_image=False):
             return None
         return ext
     except Exception as e:
-        logger.warning(f"_admin_fetch_telegram_to: {e}")
+        logger.warning(f"_admin_fetch_telegram_to failed ({type(e).__name__})")
         return None
 
 def _admin_telegram_file_url(file_id):
@@ -2069,14 +2344,14 @@ def _admin_telegram_file_url(file_id):
                              params={'file_id': file_id}, timeout=20)
             j = r.json()
             if not j.get('ok'):
-                logger.warning(f"getFile {file_id}: {j.get('description')}")
+                logger.warning("getFile failed")
                 return None, None
             fp = (j.get('result') or {}).get('file_path')
             if not fp:
                 return None, None
             return f"https://api.telegram.org/file/bot{BOT_TOKEN}/{fp}", fp
     except Exception as e:
-        logger.warning(f"_admin_telegram_file_url: {e}")
+        logger.warning(f"_admin_telegram_file_url failed ({type(e).__name__})")
         return None, None
 
 def _admin_mimetype_from_magic(data):
@@ -2102,7 +2377,7 @@ def _admin_stream_telegram(file_id, download_name, as_attachment):
     """Стримит файл из Telegram напрямую в ответ (без записи на диск), с поддержкой Range."""
     url, fp = _admin_telegram_file_url(file_id)
     if not url:
-        return _jsonify({'success': False, 'error': 'Не удалось получить файл из Telegram'}), 502
+        return _jsonify({'success': False, 'error': 'دریافت فایل از تلگرام انجام نشد.'}), 502
     headers = {}
     rng = _flask_request.headers.get('Range')
     if rng:
@@ -2110,10 +2385,10 @@ def _admin_stream_telegram(file_id, download_name, as_attachment):
     try:
         req = requests.get(url, headers=headers, stream=True, timeout=30)
     except Exception as e:
-        logger.warning(f"stream {file_id}: {e}")
-        return _jsonify({'success': False, 'error': 'Не удалось получить файл из Telegram'}), 502
+        logger.warning(f"stream failed ({type(e).__name__})")
+        return _jsonify({'success': False, 'error': 'دریافت فایل از تلگرام انجام نشد.'}), 502
     if req.status_code not in (200, 206):
-        return _jsonify({'success': False, 'error': 'Ошибка Telegram при получении файла'}), 502
+        return _jsonify({'success': False, 'error': 'هنگام دریافت فایل از تلگرام خطایی رخ داد.'}), 502
     # mime: сначала по расширению file_path, затем по магическим байтам
     mime = _admin_mimetype(os.path.splitext(fp or '')[-1])
     if mime == 'application/octet-stream':
@@ -2152,7 +2427,7 @@ def _admin_extract_thumb(video_path, thumb_path):
     except Exception:
         return False
 
-def _admin_thumb_placeholder(label='Видео'):
+def _admin_thumb_placeholder(label='ویدیو'):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="112"><rect width="200" height="112" fill="#efebe9"/><text x="100" y="60" font-family="Inter,Arial" font-size="15" fill="#8a837f" text-anchor="middle">{label}</text></svg>'
 
 def _admin_thumb_placeholder_video():
@@ -2191,8 +2466,8 @@ def _cleanup_stale_api_dirs(max_age_hours=24):
             continue
         try:
             if now - os.path.getmtime(p) > max_age_hours * 3600:
-                shutil.rmtree(p, ignore_errors=True)
-                logger.info(f"Stale api_files task removed: {name}")
+                if _safe_remove_directory(p):
+                    logger.info(f"Stale api_files task removed: {name}")
         except Exception:
             pass
 
@@ -2203,7 +2478,67 @@ URL_PATTERN = r'(https?://\S+|(?:instagram\.com|tiktok\.com|vt\.tiktok\.com|yout
 SUPPORTED_PLATFORMS =['instagram.com', 'tiktok.com', 'vt.tiktok.com', 'youtube.com', 'youtu.be', 'soundcloud.com']
 
 def is_supported_url(url: str) -> bool:
-    return any(platform in (url or '').lower() for platform in SUPPORTED_PLATFORMS)
+    if not isinstance(url, str):
+        return False
+    candidate = url.strip()
+    if not candidate or any(ord(char) < 32 or char.isspace() for char in candidate) or "\\" in candidate:
+        return False
+    if candidate.startswith("//"):
+        return False
+    if "://" not in candidate:
+        candidate = "https://" + candidate
+    try:
+        parsed = urlsplit(candidate)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+            return False
+        if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+            return False
+        port = parsed.port
+        if port is not None and port != (80 if scheme == "http" else 443):
+            return False
+        raw_host = parsed.hostname.lower()
+        if raw_host.endswith(".."):
+            return False
+        raw_host = raw_host[:-1] if raw_host.endswith(".") else raw_host
+        if not raw_host or "%" in raw_host:
+            return False
+        try:
+            ipaddress.ip_address(raw_host)
+            return False
+        except ValueError:
+            pass
+        host = raw_host.encode("idna").decode("ascii").lower().rstrip(".")
+        labels = host.split(".")
+        if any(
+            not label
+            or len(label) > 63
+            or label.startswith("-")
+            or label.endswith("-")
+            or not all(char.isalnum() or char == "-" for char in label)
+            for label in labels
+        ):
+            return False
+        return any(host == domain or host.endswith("." + domain) for domain in SUPPORTED_PLATFORMS)
+    except (ValueError, UnicodeError):
+        return False
+
+
+def redact_url(url: str) -> str:
+    """Return a log-safe URL with userinfo and query parameters removed."""
+    try:
+        candidate = (url or "").strip()
+        if "://" not in candidate:
+            candidate = "https://" + candidate
+        parsed = urlsplit(candidate)
+        host = parsed.hostname or "invalid-host"
+        if ":" in host:
+            host = f"[{host}]"
+        if parsed.port is not None:
+            host = f"{host}:{parsed.port}"
+        return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
+    except Exception:
+        return "[invalid URL]"
 
 def normalize_url(url: str) -> str:
     if not url: return url
@@ -2222,7 +2557,7 @@ def normalize_url(url: str) -> str:
             filtered_query = {k: v for k, v in query.items() if k in ['v', 't']}
             return urlunparse((parsed.scheme, parsed.netloc, parsed.path.rstrip('/'), parsed.params, urlencode(filtered_query, doseq=True), ''))
     except Exception as e:
-        logger.error(f"Error normalizing URL {url}: {e}")
+        logger.error(f"Error normalizing URL {redact_url(url)}: {type(e).__name__}")
     return url.rstrip()
 
 # ==========================================
@@ -2418,7 +2753,7 @@ async def _call_llm(system_prompt: str, text: str, temperature: float) -> str:
                 last_err = f"{model}: {type(e).__name__}: {str(e)[:120]}"
                 await asyncio.sleep(1)
         logger.warning(f"[llm] {last_err} — пробую следующую модель")
-    return f"❌ Ошибка AI: {last_err}"
+    return f"❌ خطای هوش مصنوعی: {last_err}"
 
 async def generate_summary(text: str) -> str:
     return await _call_llm(PROMPT, text, temperature=0.7)
@@ -2474,9 +2809,43 @@ def get_downloader():
     if _downloader is None: _downloader = Downloader()
     return _downloader
 
-LOCAL_API_SERVER = TelegramAPIServer.from_base(BOT_API_BASE_URL, is_local=True)
-session = AiohttpSession(api=LOCAL_API_SERVER)
-session.timeout = 1800
+def _create_telegram_session(api_base_url="", proxy=""):
+    """Build the Bot API session, using Aiogram's official API by default."""
+    options = {}
+    custom_api_base = (api_base_url or "").strip()
+    if custom_api_base:
+        if "\\" in custom_api_base or any(ord(char) <= 32 or ord(char) == 127 for char in custom_api_base):
+            raise ValueError("BOT_API_BASE_URL must be a valid HTTP(S) URL")
+        try:
+            parsed = urlsplit(custom_api_base)
+        except ValueError as exc:
+            raise ValueError("BOT_API_BASE_URL must be a valid HTTP(S) URL") from exc
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("BOT_API_BASE_URL must be a valid HTTP(S) URL") from exc
+        if (
+            parsed.scheme.lower() not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or (port is not None and not 1 <= port <= 65535)
+        ):
+            raise ValueError("BOT_API_BASE_URL must be a valid HTTP(S) URL")
+        options["api"] = TelegramAPIServer.from_base(custom_api_base, is_local=True)
+
+    configured_proxy = (proxy or "").strip()
+    if configured_proxy:
+        options["proxy"] = configured_proxy
+
+    telegram_session = AiohttpSession(**options)
+    telegram_session.timeout = 1800
+    return telegram_session
+
+
+session = _create_telegram_session(BOT_API_BASE_URL, BOT_PROXY)
 bot = Bot(token=BOT_TOKEN, session=session)
 dp = Dispatcher()
 
@@ -2488,8 +2857,119 @@ BATCH_TIMEOUT, BATCH_MAX_SIZE = 0.5, 50
 user_message_batches, batch_timers, batch_lock, user_last_message_time = {}, {}, threading.Lock(), {}
 
 active_downloads = {}
+_download_jobs = {}
+_inline_download_tasks = set()
+_background_tasks = set()
+_cleanup_tasks = set()
+_service_tasks = set()
+_accepting_work = True
+_shutdown_complete = False
+_shutdown_lock = asyncio.Lock()
 sent_links, MAX_SENT_LINKS = set(), 10000
 _bot_username = None
+
+def _track_background_task(task, kind="background"):
+    _background_tasks.add(task)
+    if kind == "cleanup":
+        _cleanup_tasks.add(task)
+    elif kind == "service":
+        _service_tasks.add(task)
+
+    def finished(completed):
+        _background_tasks.discard(completed)
+        _cleanup_tasks.discard(completed)
+        _service_tasks.discard(completed)
+        if completed.cancelled():
+            return
+        try:
+            error = completed.exception()
+        except asyncio.CancelledError:
+            return
+        if error is not None:
+            logger.warning("Background task finished with error (%s)", type(error).__name__)
+
+    task.add_done_callback(finished)
+    return task
+
+def _spawn_background_task(coro, *, kind="background", name=None):
+    return _track_background_task(asyncio.create_task(coro, name=name), kind)
+
+def _spawn_background_thread(func, *args, kind="cleanup", name=None):
+    return _spawn_background_task(asyncio.to_thread(func, *args), kind=kind, name=name)
+
+def _schedule_directory_cleanup(task_dir):
+    if not task_dir:
+        return None
+    return _spawn_background_thread(get_downloader().cleanup, task_dir, kind="cleanup", name="download-directory-cleanup")
+
+async def _await_background_thread(func, *args, kind="cleanup", name=None):
+    task = _spawn_background_thread(func, *args, kind=kind, name=name)
+    return await asyncio.shield(task)
+
+async def _drain_active_work():
+    while True:
+        with _file_lifecycle_condition:
+            file_work_active = bool(_active_file_operations)
+        if not active_downloads and not _download_jobs and not _inline_download_tasks and not file_work_active and not _cleanup_tasks and not _background_tasks:
+            return
+        # Threads cannot be force-stopped. Continue draining rather than closing
+        # Telegram/SQLite resources while a worker may still be using them.
+        await asyncio.sleep(0.05)
+
+async def _cleanup_periodically():
+    while True:
+        await asyncio.sleep(600)
+        await _await_background_thread(_cleanup_api_tasks, kind="cleanup", name="api-task-cleanup")
+
+def _cleanup_stale_download_directories(max_age_hours=24, downloads_root="downloads"):
+    if not os.path.isdir(downloads_root):
+        return 0
+    owned = get_db().get_owned_task_dirs()
+    owned = {_normalized_fs_path(path) for path in owned}
+    owned_files = get_db().get_owned_file_paths()
+    owned_files = {_normalized_fs_path(path) for path in owned_files}
+    cutoff = time.time() - max_age_hours * 3600
+    removed = 0
+    for name in os.listdir(downloads_root):
+        path = os.path.join(downloads_root, name)
+        normalized = _normalized_fs_path(path)
+        if normalized in owned or _path_is_in_use(path):
+            continue
+        try:
+            if os.path.isdir(path) and os.path.getmtime(path) < cutoff and _safe_remove_directory(path):
+                removed += 1
+            elif os.path.isfile(path) and normalized not in owned_files and os.path.getmtime(path) < cutoff:
+                if _safe_remove_file(path):
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+def cleanup_downloads_once(max_age_hours=24, downloads_root="downloads"):
+    """Run one expiry-aware, ownership-aware cleanup pass."""
+    expired = get_db().cleanup_expired_files()
+    stale = 0
+    with _file_lifecycle_condition:
+        file_work_active = bool(_active_file_operations)
+    if not active_downloads and not _download_jobs and not _inline_download_tasks and not file_work_active:
+        stale = _cleanup_stale_download_directories(max_age_hours=max_age_hours, downloads_root=downloads_root)
+    return expired, stale
+
+async def graceful_shutdown():
+    """Stop intake, cancel periodic services, and drain file/download work."""
+    global _accepting_work, _shutdown_complete
+    async with _shutdown_lock:
+        if _shutdown_complete:
+            return
+        _accepting_work = False
+        current = asyncio.current_task()
+        services = [task for task in _service_tasks if task is not current and not task.done()]
+        for task in services:
+            task.cancel()
+        if services:
+            await asyncio.gather(*services, return_exceptions=True)
+        await _drain_active_work()
+        _shutdown_complete = True
 
 async def get_bot_username():
     global _bot_username
@@ -2501,8 +2981,107 @@ def get_cache_id_for_url(url: str) -> int: return db.get_cache_id_by_url(url)
 def get_convert_keyboard(cache_id: int = None, bot_username: str = None):
     if cache_id and bot_username:
         url = f"https://t.me/{bot_username}?start=file_{cache_id}"
-        return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="конвертировать", url=url)]])
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="конвертировать", callback_data="convert_menu")]])
+        return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="تبدیل", url=url)]])
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="تبدیل", callback_data="convert_menu")]])
+
+
+def _finish_active_download(key, future, result=(None, None)):
+    """Resolve an orchestration result and remove only its own registry entry."""
+    if not future.done():
+        future.set_result(result)
+    if active_downloads.get(key) is future:
+        active_downloads.pop(key, None)
+
+
+async def _wait_for_active_download(future, timeout=None):
+    """Apply a caller timeout without cancelling the shared producer Future."""
+    protected = asyncio.shield(future)
+    if timeout is None:
+        return await protected
+    return await asyncio.wait_for(protected, timeout=timeout)
+
+
+async def _run_download_job(url):
+    """Own capacity and tracking until the synchronous worker actually exits."""
+    async with download_semaphore:
+        worker = asyncio.create_task(asyncio.to_thread(get_downloader().download, url))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError as cancellation:
+            # Cancelling this wrapper cannot stop its executor thread. Keep this
+            # task (and its semaphore slot) alive until that thread has finished.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if worker.done():
+                try:
+                    worker.result()
+                except Exception as error:
+                    logger.warning("Cancelled download worker finished with error (%s)", type(error).__name__)
+            raise cancellation
+
+
+def _download_job_finished(key, task):
+    """Drop completed worker tracking and consume detached worker exceptions."""
+    if _download_jobs.get(key) is task:
+        _download_jobs.pop(key, None)
+    if task.cancelled():
+        return
+    try:
+        error = task.exception()
+    except asyncio.CancelledError:
+        return
+    if error is not None:
+        logger.warning("Download worker finished with error (%s)", type(error).__name__)
+
+
+def _get_or_start_download_job(key, url):
+    task = _download_jobs.get(key)
+    if task is None:
+        task = asyncio.create_task(_run_download_job(url))
+        _download_jobs[key] = task
+        task.add_done_callback(lambda completed: _download_job_finished(key, completed))
+    return task
+
+
+async def _await_download_job(key, url, timeout=600.0):
+    """Wait for a tracked job without allowing the caller to cancel its worker."""
+    task = _get_or_start_download_job(key, url)
+    return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+
+def _download_via_lifecycle(key, url, timeout=600.0):
+    """Bridge a synchronous API request into the bot loop's shared semaphore."""
+    loop = _main_loop
+    if loop is None or not loop.is_running():
+        raise RuntimeError("Download service is not accepting API jobs")
+
+    async def start_api_job():
+        if not _accepting_work:
+            raise RuntimeError("سرویس در حال خاموش‌شدن است.")
+        return await _await_download_job(key, url, timeout)
+
+    future = asyncio.run_coroutine_threadsafe(start_api_job(), loop)
+    try:
+        return future.result(timeout=timeout + 5)
+    except TimeoutError:
+        future.cancel()
+        raise
+
+
+def _has_active_download_work():
+    with _file_lifecycle_condition:
+        file_work_active = bool(_active_file_operations)
+    return bool(active_downloads or _download_jobs or _inline_download_tasks or _cleanup_tasks or file_work_active)
+
+
+def _inline_download_task_finished(task):
+    _inline_download_tasks.discard(task)
+    if not task.cancelled():
+        task.exception()
 
 async def attach_convert_button(user_id: int, message_id: int, cache_id):
     """Надёжно вешаем кнопку 'конвертировать' на отправленное сообщение.
@@ -2523,7 +3102,7 @@ async def attach_convert_button(user_id: int, message_id: int, cache_id):
                     await asyncio.sleep(1 + attempt)
         # fallback: отдельное сообщение с кнопкой
         try:
-            await bot.send_message(chat_id=user_id, text="🎛 Конвертировать файл:",
+            await bot.send_message(chat_id=user_id, text="🎛 تبدیل فایل:",
                                    reply_markup=get_convert_options_keyboard_with_cache_id(cache_id))
             return True
         except: pass
@@ -2532,12 +3111,12 @@ async def attach_convert_button(user_id: int, message_id: int, cache_id):
     return False
 
 def get_convert_options_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="видеокружок", callback_data="convert_note"), InlineKeyboardButton(text="голосовое", callback_data="convert_voice")],[InlineKeyboardButton(text="мп3", callback_data="convert_mp3"), InlineKeyboardButton(text="назад", callback_data="convert_back")]
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="ویدیوی گرد", callback_data="convert_note"), InlineKeyboardButton(text="پیام صوتی", callback_data="convert_voice")],[InlineKeyboardButton(text="MP3", callback_data="convert_mp3"), InlineKeyboardButton(text="بازگشت", callback_data="convert_back")]
     ])
 
 def get_convert_options_keyboard_with_cache_id(cache_id: int):
     # Добавили кнопку "починить" для перекодировки видео в идеальный формат для ТГ/iPhone
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="видеокружок", callback_data=f"conv_note_{cache_id}"), InlineKeyboardButton(text="голосовое", callback_data=f"conv_voice_{cache_id}")],[InlineKeyboardButton(text="мп3", callback_data=f"conv_mp3_{cache_id}"), InlineKeyboardButton(text="получить файл", callback_data=f"conv_file_{cache_id}")],[InlineKeyboardButton(text="починить", callback_data=f"conv_fix_{cache_id}"), InlineKeyboardButton(text="расшифровка", callback_data=f"conv_transcription_{cache_id}")]
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="ویدیوی گرد", callback_data=f"conv_note_{cache_id}"), InlineKeyboardButton(text="پیام صوتی", callback_data=f"conv_voice_{cache_id}")],[InlineKeyboardButton(text="MP3", callback_data=f"conv_mp3_{cache_id}"), InlineKeyboardButton(text="دریافت فایل", callback_data=f"conv_file_{cache_id}")],[InlineKeyboardButton(text="بهینه‌سازی ویدیو", callback_data=f"conv_fix_{cache_id}"), InlineKeyboardButton(text="پیاده‌سازی گفتار", callback_data=f"conv_transcription_{cache_id}")]
     ])
 
 @dp.callback_query(F.data == "convert_menu")
@@ -2552,24 +3131,26 @@ async def on_convert_back(callback: CallbackQuery):
 
 @dp.callback_query(F.data.startswith("convert_") | F.data.startswith("conv_"))
 async def on_convert_action(callback: CallbackQuery):
+    if not _accepting_work:
+        return await callback.answer("سرویس در حال خاموش‌شدن است.", show_alert=True)
     parts = callback.data.split("_")
     if parts[0] == "conv" and len(parts) >= 3:
         action, cache_id = parts[1], int(parts[2])
         result = db.get_file_by_id(cache_id)
-        if not result: return await callback.answer("❌ Файл не найден", show_alert=True)
+        if not result: return await callback.answer("❌ فایل پیدا نشد.", show_alert=True)
         file_ids_list, file_type = result
         file_id = file_ids_list[0] if file_ids_list else None
-        if not file_id: return await callback.answer("❌ Файл не найден", show_alert=True)
+        if not file_id: return await callback.answer("❌ فایل پیدا نشد.", show_alert=True)
     else:
         action = parts[1]
-        if not callback.message.video: return await callback.answer("Error: No video found in message", show_alert=True)
+        if not callback.message.video: return await callback.answer("خطا: ویدیویی در پیام پیدا نشد.", show_alert=True)
         file_id = callback.message.video.file_id
     
-    action_names = {"video": "видео", "file": "файл", "voice": "голосовое", "note": "видеокружок", "mp3": "аудиофайл", "summary": "саммари", "transcription": "расшифровка", "fix": "исправленное видео"}
+    action_names = {"video": "ویدیو", "file": "فایل", "voice": "پیام صوتی", "note": "ویدیوی گرد", "mp3": "فایل MP3", "summary": "خلاصه", "transcription": "پیاده‌سازی گفتار", "fix": "ویدیوی بهینه‌شده"}
     action_display = action_names.get(action, action)
     
     if action in ["video", "file"]:
-        await callback.answer("📹 Отправляю файл...", show_alert=False)
+        await callback.answer("📹 در حال ارسال فایل...", show_alert=False)
         try:
             bot_username = await get_bot_username()
             caption = f"@{bot_username}"
@@ -2579,14 +3160,18 @@ async def on_convert_action(callback: CallbackQuery):
                 elif file_type == 'photo': await callback.message.answer_photo(file_id, caption=caption)
             return
         except Exception as e:
-            return await callback.answer("❌ Ошибка при отправке файла", show_alert=True)
+            return await callback.answer("❌ ارسال فایل انجام نشد.", show_alert=True)
     
-    await callback.answer(f"Начинаю конвертацию в {'расшифровку' if action=='transcription' else action_display}...", show_alert=False)
-    status_msg = await callback.message.answer(f"⏳ Конвертирую в {'расшифровку' if action=='transcription' else action_display}...")
+    await callback.answer(f"در حال تبدیل به {'پیاده‌سازی گفتار' if action=='transcription' else action_display}...", show_alert=False)
+    status_msg = await callback.message.answer(f"⏳ در حال تبدیل به {'پیاده‌سازی گفتار' if action=='transcription' else action_display}...")
+    upload_status_state = {}
     
+    file_operation = None
+    task_dir = None
     try:
         task_dir = os.path.join("downloads", str(uuid.uuid4()))
         os.makedirs(task_dir, exist_ok=True)
+        file_operation = _begin_file_operation(task_dir)
         local_input_path = None
         # БЫСТРЫЙ ПУТЬ: пробуем взять видео из локального кэша вместо медленного bot.download_file
         try:
@@ -2599,7 +3184,7 @@ async def on_convert_action(callback: CallbackQuery):
                 src_ext = os.path.splitext(src_path)[1] or '.mp4'
                 local_input_path = os.path.join(task_dir, f"input{src_ext}")
                 # Копируем (быстрее чем shutil.move чтобы не убить кэш)
-                shutil.copy2(src_path, local_input_path)
+                _copy_file_tracked(src_path, local_input_path)
                 logger.info(f"[convert] using local cache: {src_path} -> {local_input_path}")
             except Exception as e:
                 logger.warning(f"[convert] local cache copy failed, falling back to bot.download_file: {e}")
@@ -2609,7 +3194,7 @@ async def on_convert_action(callback: CallbackQuery):
             file = await bot.get_file(file_id)
             file_ext = os.path.splitext(file.file_path)[1] if file.file_path else ('.mp3' if 'file_type' in locals() and file_type == 'audio' else '.mp4')
             local_input_path = os.path.join(task_dir, f"input{file_ext}")
-            await status_msg.edit_text("⏳ Скачиваю файл...")
+            await status_msg.edit_text("⏳ در حال دریافت فایل...")
             await bot.download_file(file.file_path, local_input_path)
         
         bot_username = await get_bot_username()
@@ -2619,43 +3204,60 @@ async def on_convert_action(callback: CallbackQuery):
         if action == "mp3":
             async with conversion_semaphore: output_file = await asyncio.to_thread(get_downloader().convert_to_mp3, local_input_path, task_dir)
             if output_file:
-                await callback.message.answer_audio(FSInputFile(output_file, filename=f"{bot_username}.mp3"), caption=caption)
+                await send_with_progress(
+                    lambda files: callback.message.answer_audio(files[0], caption=caption),
+                    [output_file], status_message=status_msg, status_state=upload_status_state,
+                    label="📤 در حال ارسال فایل صوتی...", task_tracker=_track_background_task,
+                )
                 try: db.save_activity(callback.from_user.id, 'convert', source=callback.data, text='mp3', cache_id=cache_id if 'cache_id' in locals() else None)
                 except: pass
         elif action == "voice":
             async with conversion_semaphore: output_file = await asyncio.to_thread(get_downloader().convert_to_voice, local_input_path, task_dir)
             if output_file:
-                await callback.message.answer_voice(FSInputFile(output_file), caption=caption)
+                await send_with_progress(
+                    lambda files: callback.message.answer_voice(files[0], caption=caption),
+                    [output_file], status_message=status_msg, status_state=upload_status_state,
+                    label="📤 در حال ارسال پیام صوتی...", task_tracker=_track_background_task,
+                )
                 try: db.save_activity(callback.from_user.id, 'convert', source=callback.data, text='voice', cache_id=cache_id if 'cache_id' in locals() else None)
                 except: pass
         elif action == "note":
             async with conversion_semaphore: output_file = await asyncio.to_thread(get_downloader().convert_to_video_note, local_input_path, task_dir)
             if output_file:
-                await callback.message.answer_video_note(FSInputFile(output_file))
+                await send_with_progress(
+                    lambda files: callback.message.answer_video_note(files[0]),
+                    [output_file], status_message=status_msg, status_state=upload_status_state,
+                    label="📤 در حال ارسال ویدیوی گرد...", task_tracker=_track_background_task,
+                )
                 try: db.save_activity(callback.from_user.id, 'convert', source=callback.data, text='note', cache_id=cache_id if 'cache_id' in locals() else None)
                 except: pass
         elif action == "fix":
             async with conversion_semaphore: output_file = await asyncio.to_thread(get_downloader().fix_video_for_telegram, local_input_path, task_dir)
             if output_file:
-                await callback.message.answer_video(FSInputFile(output_file), caption=f"{caption}\n✨ Видео починено для iPhone", supports_streaming=True)
+                await send_with_progress(
+                    lambda files: callback.message.answer_video(
+                        files[0], caption=f"{caption}\n✨ ویدیو برای iPhone بهینه شد", supports_streaming=True,
+                    ),
+                    [output_file], status_message=status_msg, status_state=upload_status_state,
+                    label="📤 در حال ارسال ویدیو...", task_tracker=_track_background_task,
+                )
                 try: db.save_activity(callback.from_user.id, 'convert', source=callback.data, text='fix', cache_id=cache_id if 'cache_id' in locals() else None)
                 except: pass
         elif action == "transcription" or action == "summary":
-            await status_msg.edit_text("⏳ Извлекаю аудио...")
+            await status_msg.edit_text("⏳ در حال استخراج صدا...")
             temp_audio_path = os.path.join(task_dir, "audio.wav")
             async with conversion_semaphore:
                 await asyncio.to_thread(subprocess.run,['ffmpeg', '-i', local_input_path, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', '-y', temp_audio_path], check=True, capture_output=True)
-            await status_msg.edit_text("⏳ Расшифровываю аудио...")
+            await status_msg.edit_text("⏳ در حال پیاده‌سازی گفتار...")
             async with transcription_semaphore: transcribed_text = await asyncio.to_thread(transcribe_audio_segments, temp_audio_path)
             
             if not transcribed_text or not transcribed_text.strip():
-                await status_msg.edit_text("❌ Не удалось распознать речь")
-                if ENABLE_CLEANUP: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+                await status_msg.edit_text("❌ تشخیص گفتار انجام نشد.")
                 return
                 
             if action == "transcription":
                 db.save_transcription(f"conv_{cache_id}", callback.from_user.id, transcribed_text, cache_id=cache_id)
-                summary_button = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="саммари", callback_data=f"summarize:conv_{cache_id}"), InlineKeyboardButton(text="привести в порядок", callback_data=f"clean:conv_{cache_id}")]])
+                summary_button = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="خلاصه‌سازی", callback_data=f"summarize:conv_{cache_id}"), InlineKeyboardButton(text="پاک‌سازی متن", callback_data=f"clean:conv_{cache_id}")]])
                 if len(transcribed_text) > MAX_MESSAGE_LENGTH:
                     words = transcribed_text.split()
                     current_message = ""
@@ -2667,42 +3269,52 @@ async def on_convert_action(callback: CallbackQuery):
                             current_message = word
                     if current_message: messages.append(current_message)
                     for i, msg_text in enumerate(messages):
-                        if i == 0: await status_msg.edit_text(f"<b>📝 Расшифровка:</b>\n{msg_text}", parse_mode="HTML", reply_markup=summary_button if len(messages)==1 else None)
-                        elif i == len(messages) - 1: await callback.message.answer(f"<b>📝 Расшифровка (продолжение):</b>\n{msg_text}", parse_mode="HTML", reply_markup=summary_button)
-                        else: await callback.message.answer(f"<b>📝 Расшифровка (продолжение):</b>\n{msg_text}", parse_mode="HTML")
+                        if i == 0: await status_msg.edit_text(f"<b>📝 متن پیاده‌سازی‌شده:</b>\n{msg_text}", parse_mode="HTML", reply_markup=summary_button if len(messages)==1 else None)
+                        elif i == len(messages) - 1: await callback.message.answer(f"<b>📝 ادامهٔ متن پیاده‌سازی‌شده:</b>\n{msg_text}", parse_mode="HTML", reply_markup=summary_button)
+                        else: await callback.message.answer(f"<b>📝 ادامهٔ متن پیاده‌سازی‌شده:</b>\n{msg_text}", parse_mode="HTML")
                 else:
-                    await status_msg.edit_text(f"<b>📝 Расшифровка:</b>\n{transcribed_text}", parse_mode="HTML", reply_markup=summary_button)
+                    await status_msg.edit_text(f"<b>📝 متن پیاده‌سازی‌شده:</b>\n{transcribed_text}", parse_mode="HTML", reply_markup=summary_button)
             elif action == "summary":
-                await status_msg.edit_text("⏳ Создаю саммари...")
+                await status_msg.edit_text("⏳ در حال تهیهٔ خلاصه...")
                 summary = await generate_summary(transcribed_text)
-                await status_msg.edit_text(f"📝 <b>Саммари:</b>\n\n{summary}", parse_mode="HTML")
+                await status_msg.edit_text(f"📝 <b>خلاصه:</b>\n\n{summary}", parse_mode="HTML")
                 try: db.save_activity(callback.from_user.id, 'summary', source=callback.data, text=summary, cache_id=cache_id)
                 except: pass
         
-        if ENABLE_CLEANUP: await asyncio.to_thread(get_downloader().cleanup, task_dir)
-        if action != "transcription" and action != "summary": await status_msg.delete()
+        if action != "transcription" and action != "summary" and not upload_status_state.get("preserve_upload_result"):
+            await status_msg.delete()
     except Exception as e:
         logger.error(f"Conversion error: {e}", exc_info=True)
         try:
             if callback.from_user.id == ADMIN_ID:
                 err_detail = html.escape(f"{type(e).__name__}: {e}")
-                await status_msg.edit_text(f"❌ Ошибка конвертации\n\n<code>{err_detail}</code>", parse_mode="HTML")
+                await status_msg.edit_text(f"❌ تبدیل انجام نشد.\n\n<code>{err_detail}</code>", parse_mode="HTML")
             else:
-                await status_msg.edit_text(f"❌ Ошибка конвертации")
+                await status_msg.edit_text(f"❌ تبدیل انجام نشد.")
                 try:
                     who = f"@{callback.from_user.username}" if callback.from_user.username else callback.from_user.id
                     err_detail = html.escape(f"{type(e).__name__}: {e}")
-                    await bot.send_message(ADMIN_ID, f"⚠️ Ошибка конвертации у {who} (cache={cache_id if 'cache_id' in locals() else '?'}):\n<code>{err_detail}</code>", parse_mode="HTML")
+                    await bot.send_message(ADMIN_ID, f"⚠️ هنگام تبدیل برای {who} خطایی رخ داد (cache={cache_id if 'cache_id' in locals() else '?'}):\n<code>{err_detail}</code>", parse_mode="HTML")
                 except: pass
         except: pass
-        if ENABLE_CLEANUP and 'task_dir' in locals(): await asyncio.to_thread(get_downloader().cleanup, task_dir)
+    finally:
+        _end_file_operation(file_operation)
+        if ENABLE_CLEANUP and task_dir:
+            _schedule_directory_cleanup(task_dir)
 
 async def expand_short_url(url: str) -> str:
     try:
-        is_short_url = 'vt.tiktok.com' in url and not any(pattern in url for pattern in ['/photo/', '/video/'])
-        if not is_short_url: return url
+        if not is_supported_url(url):
+            return None
+        candidate = url if url.strip().lower().startswith(('http://', 'https://')) else 'https://' + url.strip()
+        parsed = urlsplit(candidate)
+        if (parsed.hostname or '').lower().rstrip('.') != 'vt.tiktok.com':
+            return candidate
+        is_short_url = not any(pattern in parsed.path for pattern in ['/photo/', '/video/'])
+        if not is_short_url: return candidate
         import yt_dlp
-        ydl_opts = {'quiet': True, 'no_warnings': True, 'extract_flat': True, 'skip_download': True, 'no_check_certificate': True}
+        ydl_opts = {'quiet': True, 'no_warnings': True, 'extract_flat': True, 'skip_download': True}
+        ydl_opts.update(_downloader_proxy_options())
         def _extract_url():
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -2715,22 +3327,13 @@ async def expand_short_url(url: str) -> str:
             except: pass
             return None
         expanded_url = await asyncio.wait_for(asyncio.to_thread(_extract_url), timeout=2.0)
-        return expanded_url if expanded_url and expanded_url != url else url
+        if expanded_url:
+            return expanded_url if is_supported_url(expanded_url) else None
+        return candidate
     except: return url
-
-async def is_subscribed(user_id: int) -> bool:
-    try:
-        member = await bot.get_chat_member(CHANNEL_ID, user_id)
-        return member.status in['member', 'administrator', 'creator']
-    except: return False
-
-def get_subscription_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="подписаться", url=f"https://t.me/{CHANNEL_USERNAME}")]])
 
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message):
-    if not await is_subscribed(message.from_user.id):
-        return await message.answer("👋 привет! для использования бота нужно подписаться на канал:", reply_markup=get_subscription_keyboard())
     db.add_user(message.from_user)
     bot_username = await get_bot_username()
     
@@ -2749,12 +3352,12 @@ async def cmd_start(message: types.Message):
         try:
             cache_id = int(start_param[5:].split('/')[0].split('?')[0].split('&')[0].strip())
             result = db.get_file_by_id(cache_id)
-            if not result: return await message.answer("❌ Файл не найден или ссылка устарела.")
+            if not result: return await message.answer("❌ فایل پیدا نشد یا پیوند آن منقضی شده است.")
             file_ids, media_type = result
             if not isinstance(file_ids, list): file_ids =[file_ids]
             
             if len(file_ids) == 1:
-                return await message.answer("🎬 Выбери тип конвертации:", reply_markup=get_convert_options_keyboard_with_cache_id(cache_id))
+                return await message.answer("🎬 نوع تبدیل را انتخاب کنید:", reply_markup=get_convert_options_keyboard_with_cache_id(cache_id))
             else:
                 try:
                     db.cursor.execute("SELECT url FROM file_cache WHERE id = ?", (cache_id,))
@@ -2764,47 +3367,47 @@ async def cmd_start(message: types.Message):
                 caption = f"⚡ @{bot_username}\n🔗 {file_url}" if file_url else f"⚡ @{bot_username}"
                 
                 media_group =[]
+                cached_media_types = _cached_media_types(media_type, len(file_ids))
                 for i, file_id in enumerate(file_ids):
                     media_caption = caption if i == 0 else None
-                    if media_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
-                    elif media_type == 'audio':
+                    item_type = cached_media_types[i]
+                    if item_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
+                    elif item_type == 'audio':
                         from aiogram.types import InputMediaAudio
                         media_group.append(InputMediaAudio(media=file_id, caption=media_caption))
                     else: media_group.append(InputMediaPhoto(media=file_id, caption=media_caption))
                 
-                chunk_size = 10
-                for i in range(0, len(media_group), chunk_size):
-                    await message.answer_media_group(media_group[i:i + chunk_size])
+                for chunk in _chunk_telegram_media(media_group):
+                    await message.answer_media_group(chunk)
                 return
         except: pass
     
     await message.answer(
-        "👋 привет! отправь мне ссылки на Instagram, TikTok, YouTube или SoundCloud и я их скачаю!\n"
-        "можно отправить несколько ссылок в одном сообщении!\n\n"
-        "🎬 также я умею конвертировать:\n"
-        "   + видео/аудио в видеокружок\n"
-        "   + видео/аудио в голосовое сообщение\n"
-        "   + видео в MP3\n"
-        "   + голосовые/видеокружки в текст (расшифровка)\n"
-        "   + видео/аудио в текст (расшифровка)\n"
-        "   + создавать краткое содержание (саммари)\n\n"
-        "📱 создаю qr-коды - используй команду /qr (текст)\n"
-        "📷 расшифровываю qr-коды - отправь фото с qr-кодом\n\n"
-        f"🔎 или используй в любом чате: @{bot_username} ссылка\n"
-        f"🌐 веб-версия: https://download.dreampartners.online"
+        "👋 سلام! پیوند پست‌ها و ریلزهای Instagram یا محتوای TikTok، YouTube و SoundCloud را بفرست تا دانلود کنم.\n"
+        "می‌توانی چند پیوند را در یک پیام بفرستی.\n\n"
+        "🎬 همچنین می‌توانم فایل‌ها را تبدیل کنم:\n"
+        "   • ویدیو یا صدا به ویدیوی گرد\n"
+        "   • ویدیو یا صدا به پیام صوتی\n"
+        "   • ویدیو به MP3\n"
+        "   • پیام صوتی یا ویدیوی گرد به متن\n"
+        "   • ویدیو یا صدا به متن\n"
+        "   • تهیهٔ خلاصهٔ کوتاه\n\n"
+        "📱 برای ساخت کد QR از دستور /qr (متن) استفاده کن.\n"
+        "📷 برای خواندن کد QR، تصویر آن را بفرست.\n\n"
+        f"🔎 در هر گفت‌وگویی هم می‌توانی از این ربات استفاده کنی: @{bot_username} پیوند\n"
+        f"🌐 نسخهٔ وب: https://download.dreampartners.online"
     )
 
 @dp.message(Command("qr"))
 async def cmd_qr(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer("👋 для использования бота нужно подписаться на канал:", reply_markup=get_subscription_keyboard())
     try:
         command_text = message.text[4:].strip() if message.text else ""
-        if not command_text: return await message.answer("❌ укажите текст для qr-кода\n\nпример: /qr https://example.com")
-        if len(command_text) > 2000: return await message.answer("❌ текст слишком длинный для qr-кода (максимум 2000 символов)")
+        if not command_text: return await message.answer("❌ متن کد QR را وارد کنید\n\nنمونه: /qr https://example.com")
+        if len(command_text) > 2000: return await message.answer("❌ متن کد QR بیش از حد طولانی است (حداکثر ۲۰۰۰ نویسه)")
         qr_buffer = generate_qr_code(command_text)
-        await message.answer_photo(BufferedInputFile(qr_buffer.getvalue(), filename="qr_code.png"), caption=f"📱 qr-код для: {command_text[:100]}{'...' if len(command_text) > 100 else ''}")
+        await message.answer_photo(BufferedInputFile(qr_buffer.getvalue(), filename="qr_code.png"), caption=f"📱 کد QR برای: {command_text[:100]}{'...' if len(command_text) > 100 else ''}")
     except Exception as e:
-        await message.answer(f"❌ ошибка при создании qr-кода: {str(e)}")
+        await message.answer(f"❌ هنگام ساخت کد QR خطایی رخ داد: {str(e)}")
 
 async def send_link_to_user(user_id: int, url: str, normalized_url: str = None):
     global sent_links
@@ -2813,38 +3416,53 @@ async def send_link_to_user(user_id: int, url: str, normalized_url: str = None):
     link_key = (normalized_url, user_id)
     if link_key in sent_links: return
     try:
-        await bot.send_message(chat_id=user_id, text=f"🔗 Ссылка для скачивания:\n{url}", disable_notification=True)
+        await bot.send_message(chat_id=user_id, text=f"🔗 پیوند دانلود:\n{url}", disable_notification=True)
         sent_links.add(link_key)
     except: pass
 
 async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = None):
+    if not _accepting_work:
+        return None, None
     url_to_use = expanded_url if expanded_url else url
     if url_to_use: url_to_use = url_to_use.rstrip('\\')
     normalized_url = normalize_url(url_to_use)
     
     if normalized_url in active_downloads:
-        try: return await active_downloads[normalized_url]
-        except: return None, None
+        try: return await _wait_for_active_download(active_downloads[normalized_url])
+        except asyncio.CancelledError: raise
+        except Exception: return None, None
     
     future = asyncio.Future()
     active_downloads[normalized_url] = future
     global _last_activity_time
     _last_activity_time = time.time()
     files, task_dir = None, None
+    file_operation = None
+    cleanup_requested = False
     
     try:
-        async with download_semaphore:
-            files, task_dir = await asyncio.wait_for(asyncio.to_thread(get_downloader().download, url_to_use), timeout=600.0)
+        files, task_dir = await _await_download_job(normalized_url, url_to_use, timeout=600.0)
+        if task_dir:
+            file_operation = _begin_file_operation(task_dir)
         if not files: raise Exception("No files")
-        files.sort()
+        if _is_instagram_download_url(normalized_url):
+            media_files = [path for path in files if _instagram_album_media_type(path)]
+            files = sorted(media_files, key=_natural_media_path_key)
+        else:
+            files.sort()
+        if not files:
+            raise ValueError('No supported Instagram image or video files were extracted')
         
         media_files =[]
         is_soundcloud = 'soundcloud.com' in normalized_url
         for file_path in files:
             ext = os.path.splitext(file_path)[1].lower()
             if is_soundcloud and ext in['.jpg', '.jpeg', '.png', '.webp']: continue
-            if ext in['.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.avi', '.mkv', '.mp3', '.m4a', '.aac', '.ogg', '.wav', '.opus', '.flac']:
+            if ext in['.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm', '.mp3', '.m4a', '.aac', '.ogg', '.wav', '.opus', '.flac']:
                 media_files.append(file_path)
+        if _is_instagram_download_url(normalized_url):
+            media_files = [path for path in media_files if _instagram_album_media_type(path)]
+            media_files.sort(key=_natural_media_path_key)
         if not media_files: raise Exception("No media files")
         
         file_ids, file_type =[], None
@@ -2852,6 +3470,8 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
         if ext in ['.jpg', '.jpeg', '.png', '.webp']: file_type = 'photo'
         elif ext in['.mp3', '.m4a', '.aac', '.ogg', '.wav', '.opus', '.flac']: file_type = 'audio'
         else: file_type = 'video'
+        if len(media_files) > 1:
+            file_type = _encode_carousel_media_types([_media_type_for_file(path) for path in media_files])
         
         bot_username = await get_bot_username()
         caption = f"@{bot_username}\n🔗 {normalized_url}"
@@ -2860,7 +3480,10 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
         if len(media_files) == 1:
             file_path = media_files[0]
             if file_type == 'photo':
-                sent_msg = await bot.send_photo(chat_id=user_id, photo=FSInputFile(file_path), caption=caption, disable_notification=True)
+                sent_msg = await send_with_progress(
+                    lambda files: bot.send_photo(chat_id=user_id, photo=files[0], caption=caption, disable_notification=True),
+                    [file_path], label="📤 در حال ارسال تصویر...", task_tracker=_track_background_task,
+                )
                 if sent_msg and sent_msg.photo: file_ids.append(sent_msg.photo[-1].file_id)
             elif file_type == 'audio':
                 metadata, thumbnail_path = None, None
@@ -2874,14 +3497,26 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
                                 thumbnail_path = os.path.join(task_dir, thumb_file); break
                     except: pass
                 if is_soundcloud and thumbnail_path:
-                    try: await bot.send_photo(chat_id=user_id, photo=FSInputFile(thumbnail_path), caption=caption, disable_notification=True)
+                    try:
+                        await send_with_progress(
+                            lambda files: bot.send_photo(chat_id=user_id, photo=files[0], caption=caption, disable_notification=True),
+                            [thumbnail_path], label="📤 در حال ارسال تصویر...", task_tracker=_track_background_task,
+                        )
                     except: pass
                 audio_kwargs = {'caption': caption, 'disable_notification': True}
                 if metadata:
                     audio_kwargs['title'] = metadata.get('title', 'Track')
                     audio_kwargs['performer'] = metadata.get('uploader', 'Unknown')
-                if thumbnail_path: audio_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                sent_msg = await bot.send_audio(chat_id=user_id, audio=FSInputFile(file_path), **audio_kwargs)
+                audio_paths = [file_path]
+                if thumbnail_path and os.path.exists(thumbnail_path):
+                    audio_paths.append(thumbnail_path)
+                sent_msg = await send_with_progress(
+                    lambda files: bot.send_audio(
+                        chat_id=user_id, audio=files[0], **audio_kwargs,
+                        **({'thumbnail': files[1]} if len(files) > 1 else {}),
+                    ),
+                    audio_paths, label="📤 در حال ارسال فایل صوتی...", task_tracker=_track_background_task,
+                )
                 if sent_msg and sent_msg.audio: file_ids.append(sent_msg.audio.file_id)
             else:
                 file_size = os.path.getsize(file_path)
@@ -2892,13 +3527,21 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
                 
                 thumbnail_path = await asyncio.to_thread(get_downloader().generate_thumbnail, file_path, task_dir, 1.0)
                 video_info = await asyncio.to_thread(get_downloader().get_video_info, file_path)
-                video_kwargs = {'video': FSInputFile(file_path), 'caption': caption, 'disable_notification': True, 'supports_streaming': True}
+                video_paths = [file_path]
+                video_kwargs = {'caption': caption, 'disable_notification': True, 'supports_streaming': True}
                 if video_info:
                     video_kwargs['width'] = video_info['width']
                     video_kwargs['height'] = video_info['height']
                     video_kwargs['duration'] = video_info['duration']
-                if thumbnail_path and os.path.exists(thumbnail_path): video_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                sent_msg = await bot.send_video(chat_id=user_id, **video_kwargs)
+                if thumbnail_path and os.path.exists(thumbnail_path):
+                    video_paths.append(thumbnail_path)
+                sent_msg = await send_with_progress(
+                    lambda files: bot.send_video(
+                        chat_id=user_id, **video_kwargs, video=files[0],
+                        **({'thumbnail': files[1]} if len(files) > 1 else {}),
+                    ),
+                    video_paths, label="📤 در حال ارسال ویدیو...", task_tracker=_track_background_task,
+                )
                 if sent_msg and sent_msg.video:
                     file_ids.append(sent_msg.video.file_id)
                     video_sent_msg = sent_msg
@@ -2908,12 +3551,19 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
                 ext = os.path.splitext(file_path)[1].lower()
                 media_caption = caption if i == 0 else None
                 if ext in['.jpg', '.jpeg', '.png', '.webp']: media_group.append(InputMediaPhoto(media=FSInputFile(file_path), caption=media_caption))
-                elif ext in['.mp4', '.mov', '.avi', '.mkv']: media_group.append(InputMediaVideo(media=FSInputFile(file_path), caption=media_caption))
+                elif ext in['.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm']: media_group.append(InputMediaVideo(media=FSInputFile(file_path), caption=media_caption))
             sent_messages_all =[]
             chunk_size = 10
-            for i in range(0, len(media_group), chunk_size):
-                chunk = media_group[i:i + chunk_size]
-                sent_messages_chunk = await bot.send_media_group(chat_id=user_id, media=chunk, disable_notification=True)
+            for chunk in _chunk_telegram_media(media_group, chunk_size):
+                chunk_paths = [item.media.path for item in chunk]
+                sent_messages_chunk = await send_with_progress(
+                    lambda files: bot.send_media_group(
+                        chat_id=user_id,
+                        media=[item.model_copy(update={"media": upload_file}) for item, upload_file in zip(chunk, files)],
+                        disable_notification=True,
+                    ),
+                    chunk_paths, label="📤 در حال ارسال آلبوم...", task_tracker=_track_background_task,
+                )
                 if sent_messages_chunk: sent_messages_all.extend(sent_messages_chunk)
             for sent_msg in sent_messages_all:
                 if sent_msg.photo: file_ids.append(sent_msg.photo[-1].file_id)
@@ -2940,20 +3590,24 @@ async def download_and_cache_inline(url: str, user_id: int, expanded_url: str = 
         
         # Не чистим task_dir сразу для video/audio — нужен для быстрого convert. Чистим только photo.
         if ENABLE_CLEANUP and file_type == 'photo':
-            asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
+            cleanup_requested = True
         return file_ids, file_type
     except Exception as e:
         if not future.done(): future.set_result((None, None))
-        if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
+        if task_dir:
+            db.delete_downloaded_file_for_task(normalized_url, task_dir)
+            cleanup_requested = True
         return None, None
     finally:
-        if normalized_url in active_downloads and future.done(): active_downloads.pop(normalized_url, None)
+        _end_file_operation(file_operation)
+        if ENABLE_CLEANUP and cleanup_requested and task_dir:
+            _schedule_directory_cleanup(task_dir)
+        _finish_active_download(normalized_url, future)
 
 @dp.inline_query()
 async def inline_handler(query: types.InlineQuery):
-    if not await is_subscribed(query.from_user.id):
-        results =[InlineQueryResultArticle(id=str(uuid.uuid4()), title='Подпишитесь на канал', description='Для использования бота необходимо подписаться на канал', input_message_content=InputTextMessageContent(message_text=f'Подпишитесь на канал @{CHANNEL_USERNAME} для использования бота'))]
-        return await query.answer(results, cache_time=1, is_personal=True)
+    if not _accepting_work:
+        return await query.answer([], cache_time=1, is_personal=True)
     db.add_user(query.from_user)
     text = query.query.strip()
     
@@ -2964,13 +3618,13 @@ async def inline_handler(query: types.InlineQuery):
                 qr_buffer = generate_qr_code(qr_text)
                 qr_file = BufferedInputFile(qr_buffer.getvalue(), filename="qr_code.png")
                 sent_photo = await bot.send_photo(query.from_user.id, qr_file)
-                results =[InlineQueryResultCachedPhoto(id='qr_result', photo_file_id=sent_photo.photo[-1].file_id, title='📱 qr-код', description=f'qr-код для: {qr_text[:50]}{"..." if len(qr_text) > 50 else ""}', caption=f'📱 qr-код для: {qr_text}')]
+                results =[InlineQueryResultCachedPhoto(id='qr_result', photo_file_id=sent_photo.photo[-1].file_id, title='📱 کد QR', description=f'کد QR برای: {qr_text[:50]}{"..." if len(qr_text) > 50 else ""}', caption=f'📱 کد QR برای: {qr_text}')]
                 return await query.answer(results, cache_time=1, is_personal=True)
             except Exception as e:
-                results =[InlineQueryResultArticle(id='qr_error', title='❌ ошибка qr-кода', description=f'не удалось создать qr-код: {str(e)}', input_message_content=InputTextMessageContent(message_text=f'❌ ошибка при создании qr-кода: {str(e)}'))]
+                results =[InlineQueryResultArticle(id='qr_error', title='❌ خطای کد QR', description=f'ساخت کد QR انجام نشد: {str(e)}', input_message_content=InputTextMessageContent(message_text=f'❌ هنگام ساخت کد QR خطایی رخ داد: {str(e)}'))]
                 return await query.answer(results, cache_time=1, is_personal=True)
         else:
-            results =[InlineQueryResultArticle(id='qr_invalid', title='❌ неверный запрос qr', description='укажите текст для qr-кода после "qr "', input_message_content=InputTextMessageContent(message_text='❌ укажите текст для qr-кода\nпример: @bot_username qr https://example.com'))]
+            results =[InlineQueryResultArticle(id='qr_invalid', title='❌ درخواست کد QR نامعتبر است', description='پس از «qr » متن کد QR را وارد کنید', input_message_content=InputTextMessageContent(message_text='❌ متن کد QR را وارد کنید\nنمونه: @bot_username qr https://example.com'))]
             return await query.answer(results, cache_time=1, is_personal=True)
     
     if len(text) > 20 and (text.startswith('BAAC') or text.startswith('CAA') or text.startswith('AgAC') or text.startswith('BQAC') or text.startswith('AwAC') or '_' in text or '-' in text):
@@ -2981,19 +3635,19 @@ async def inline_handler(query: types.InlineQuery):
                 results =[]
                 result_id = str(uuid.uuid4())
                 bot_username = await get_bot_username()
-                caption = f"📥 Файл из Telegram\n⚡ @{bot_username}"
+                caption = f"📥 فایل تلگرام\n⚡ @{bot_username}"
                 file_path = (file.file_path or '').lower()
                 if file_id.startswith('BAAC') or file_id.startswith('CAA') or file_path.startswith('videos/'):
-                    results.append(InlineQueryResultCachedVideo(id=result_id, video_file_id=file_id, title="Видео из Telegram", description=caption))
+                    results.append(InlineQueryResultCachedVideo(id=result_id, video_file_id=file_id, title="ویدیوی تلگرام", description=caption))
                 elif file_id.startswith('AwAC') or file_path.startswith('voice/') or file_path.startswith('video_notes/'):
-                    results.append(InlineQueryResultCachedVoice(id=result_id, voice_file_id=file_id, title="Голосовое из Telegram"))
+                    results.append(InlineQueryResultCachedVoice(id=result_id, voice_file_id=file_id, title="پیام صوتی تلگرام"))
                 elif file_id.startswith('CQAC') or file_path.startswith('music/') or file_path.endswith(('.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac')):
                     results.append(InlineQueryResultCachedAudio(id=result_id, audio_file_id=file_id, caption=caption))
                 elif file_id.startswith('AgAC') or file_path.startswith('photos/') or file_path.endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif')):
-                    results.append(InlineQueryResultCachedPhoto(id=result_id, photo_file_id=file_id, title="Фото из Telegram", description=caption))
+                    results.append(InlineQueryResultCachedPhoto(id=result_id, photo_file_id=file_id, title="تصویر تلگرام", description=caption))
                 elif file_id.startswith('BQAC') or file_path.startswith('documents/'):
-                    results.append(InlineQueryResultCachedDocument(id=result_id, document_file_id=file_id, title="Файл из Telegram"))
-                else: results.append(InlineQueryResultArticle(id=result_id, title="Файл из Telegram", description=f"File ID: {file_id[:50]}...", input_message_content=InputTextMessageContent(message_text=f"📥 Файл из Telegram\n\nFile ID: `{file_id}`\n\nИспользуйте этот file_id для отправки файла.", parse_mode="Markdown")))
+                    results.append(InlineQueryResultCachedDocument(id=result_id, document_file_id=file_id, title="فایل تلگرام"))
+                else: results.append(InlineQueryResultArticle(id=result_id, title="فایل تلگرام", description=f"شناسهٔ فایل: {file_id[:50]}...", input_message_content=InputTextMessageContent(message_text=f"📥 فایل تلگرام\n\nشناسهٔ فایل: `{file_id}`\n\nبرای ارسال فایل از این شناسهٔ فایل استفاده کنید.", parse_mode="Markdown")))
                 return await query.answer(results, cache_time=1)
         except: pass
 
@@ -3003,6 +3657,8 @@ async def inline_handler(query: types.InlineQuery):
     if not is_supported_url(url): return
     
     expanded_url = await expand_short_url(url)
+    if not expanded_url or not is_supported_url(expanded_url):
+        return await query.answer([], cache_time=1, is_personal=True)
     expanded_url = expanded_url.rstrip('\\')
     normalized_url = normalize_url(expanded_url)
     result_id = str(uuid.uuid4())
@@ -3023,28 +3679,18 @@ async def inline_handler(query: types.InlineQuery):
         else: file_ids = json.loads(file_ids_str) if file_ids_str.startswith('[') else [file_ids_str]
         
         caption = f"⚡ @{bot_username}"
-        results =[]
         cache_id = get_cache_id_for_url(normalized_url)
-        
-        if len(file_ids) == 1:
-            file_id = file_ids[0]
-            if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=result_id, video_file_id=file_id, title="Видео", description=caption, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id else None))
-            elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=result_id, audio_file_id=file_id, caption=caption))
-            else: results.append(InlineQueryResultCachedPhoto(id=result_id, photo_file_id=file_id, title="Фото", description=caption))
-        else:
-            for i, file_id in enumerate(file_ids):
-                if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=f"{result_id}_{i}", video_file_id=file_id, title=f"Видео {i+1}", description=caption if i == 0 else None, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id and i == 0 else None))
-                elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=f"{result_id}_{i}", audio_file_id=file_id, caption=caption if i == 0 else None))
-                else: results.append(InlineQueryResultCachedPhoto(id=f"{result_id}_{i}", photo_file_id=file_id, title=f"Фото {i+1}", description=caption if i == 0 else None))
+        results = _build_cached_inline_results(result_id, file_ids, media_type, caption, cache_id, bot_username)
         return await query.answer(results, cache_time=300, is_personal=False)
 
     if normalized_url in active_downloads:
         future = active_downloads[normalized_url]
         try:
-            file_ids, file_type = await asyncio.wait_for(future, timeout=8.0)
+            file_ids, file_type = await _wait_for_active_download(future, timeout=8.0)
         except asyncio.TimeoutError:
             return await query.answer([], cache_time=1, is_personal=True)
-        except: file_ids, file_type = None, None
+        except asyncio.CancelledError: raise
+        except Exception: file_ids, file_type = None, None
         
         if file_ids:
             cached = db.get_cached_file(normalized_url)
@@ -3054,47 +3700,26 @@ async def inline_handler(query: types.InlineQuery):
                 else: file_ids = json.loads(file_ids_str) if file_ids_str.startswith('[') else [file_ids_str]
                 
                 caption = f"@{bot_username}"
-                results =[]
                 cache_id = get_cache_id_for_url(normalized_url)
-                
-                if len(file_ids) == 1:
-                    file_id = file_ids[0]
-                    if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=result_id, video_file_id=file_id, title="Видео", description=caption, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id else None))
-                    elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=result_id, audio_file_id=file_id, caption=caption))
-                    else: results.append(InlineQueryResultCachedPhoto(id=result_id, photo_file_id=file_id, title="Фото", description=caption))
-                else:
-                    for i, file_id in enumerate(file_ids):
-                        if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=f"{result_id}_{i}", video_file_id=file_id, title=f"Видео {i+1}", description=caption if i == 0 else None, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id and i == 0 else None))
-                        elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=f"{result_id}_{i}", audio_file_id=file_id, caption=caption if i == 0 else None))
-                        else: results.append(InlineQueryResultCachedPhoto(id=f"{result_id}_{i}", photo_file_id=file_id, title=f"Фото {i+1}", description=caption if i == 0 else None))
+                results = _build_cached_inline_results(result_id, file_ids, media_type, caption, cache_id, bot_username)
                 return await query.answer(results, cache_time=300, is_personal=False)
 
     download_task = asyncio.create_task(download_and_cache_inline(expanded_url, query.from_user.id, expanded_url=expanded_url))
-    def _task_done_callback(task): pass
-    download_task.add_done_callback(_task_done_callback)
+    _inline_download_tasks.add(download_task)
+    download_task.add_done_callback(_inline_download_task_finished)
     
     try:
         file_ids, file_type = await asyncio.wait_for(asyncio.shield(download_task), timeout=10.0)
         if file_ids and file_type:
+                media_type = file_type
                 cached = db.get_cached_file(normalized_url)
                 if cached:
                     file_ids_str, media_type = cached
                     if isinstance(file_ids_str, list): file_ids = file_ids_str
                     else: file_ids = json.loads(file_ids_str) if file_ids_str.startswith('[') else [file_ids_str]
                 caption = f"@{bot_username}"
-                results =[]
                 cache_id = get_cache_id_for_url(normalized_url)
-                
-                if len(file_ids) == 1:
-                    file_id = file_ids[0]
-                    if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=result_id, video_file_id=file_id, title="Видео", description=caption, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id else None))
-                    elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=result_id, audio_file_id=file_id, caption=caption))
-                    else: results.append(InlineQueryResultCachedPhoto(id=result_id, photo_file_id=file_id, title="Фото", description=caption))
-                else:
-                    for i, file_id in enumerate(file_ids):
-                        if media_type == 'video': results.append(InlineQueryResultCachedVideo(id=f"{result_id}_{i}", video_file_id=file_id, title=f"Видео {i+1}", description=caption if i == 0 else None, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username) if cache_id and i == 0 else None))
-                        elif media_type == 'audio': results.append(InlineQueryResultCachedAudio(id=f"{result_id}_{i}", audio_file_id=file_id, caption=caption if i == 0 else None))
-                        else: results.append(InlineQueryResultCachedPhoto(id=f"{result_id}_{i}", photo_file_id=file_id, title=f"Фото {i+1}", description=caption if i == 0 else None))
+                results = _build_cached_inline_results(result_id, file_ids, media_type, caption, cache_id, bot_username)
                 return await query.answer(results, cache_time=300, is_personal=False)
     except asyncio.TimeoutError:
         try: await query.answer([], cache_time=1, is_personal=True)
@@ -3116,33 +3741,78 @@ optimization_semaphore = asyncio.Semaphore(MAX_CONCURRENT_OPTIMIZATIONS)
 transcription_semaphore = asyncio.Semaphore(MAX_CONCURRENT_TRANSCRIPTIONS)
 
 async def delete_status_message_safe(status_message: types.Message, deleted_flag: dict):
-    if status_message and not deleted_flag.get('deleted', False):
+    if status_message and not deleted_flag.get('deleted', False) and not deleted_flag.get('preserve_upload_result', False):
         try: await status_message.delete(); deleted_flag['deleted'] = True
         except: pass
 
-async def send_file_with_retry(message: types.Message, file_path: str, file_type: str, caption: str, max_retries: int = 3, thumbnail_path: str = None):
+async def send_file_with_retry(
+    message: types.Message,
+    file_path: str,
+    file_type: str,
+    caption: str,
+    max_retries: int = 3,
+    thumbnail_path: str = None,
+    status_message: types.Message = None,
+    status_state: dict = None,
+):
     for attempt in range(max_retries):
         try:
-            if file_type == 'photo': return await message.answer_photo(FSInputFile(file_path), caption=caption)
+            if file_type == 'photo':
+                return await send_with_progress(
+                    lambda files: message.answer_photo(files[0], caption=caption),
+                    [file_path], status_message=status_message, status_state=status_state,
+                    label="📤 در حال ارسال تصویر...", task_tracker=_track_background_task,
+                )
             elif file_type == 'video':
                 video_info = await asyncio.to_thread(get_downloader().get_video_info, file_path)
-                video_kwargs = {'video': FSInputFile(file_path), 'caption': caption, 'supports_streaming': True}
+                video_paths = [file_path]
+                video_kwargs = {'caption': caption, 'supports_streaming': True}
                 if video_info:
                     video_kwargs['width'] = video_info['width']
                     video_kwargs['height'] = video_info['height']
                     video_kwargs['duration'] = video_info['duration']
-                if thumbnail_path and os.path.exists(thumbnail_path): video_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                return await message.answer_video(**video_kwargs)
-            elif file_type == 'audio': return await message.answer_audio(FSInputFile(file_path), caption=caption)
+                if thumbnail_path and os.path.exists(thumbnail_path):
+                    video_paths.append(thumbnail_path)
+                async def send_video(files):
+                    video_kwargs['video'] = files[0]
+                    if len(files) > 1:
+                        video_kwargs['thumbnail'] = files[1]
+                    return await message.answer_video(**video_kwargs)
+                return await send_with_progress(
+                    send_video, video_paths, status_message=status_message, status_state=status_state,
+                    label="📤 در حال ارسال ویدیو...", task_tracker=_track_background_task,
+                )
+            elif file_type == 'audio':
+                audio_paths = [file_path]
+                if thumbnail_path and os.path.exists(thumbnail_path):
+                    audio_paths.append(thumbnail_path)
+                return await send_with_progress(
+                    lambda files: message.answer_audio(
+                        files[0], caption=caption,
+                        **({'thumbnail': files[1]} if len(files) > 1 else {}),
+                    ),
+                    audio_paths, status_message=status_message, status_state=status_state,
+                    label="📤 در حال ارسال فایل صوتی...", task_tracker=_track_background_task,
+                )
             else:
                 video_info = await asyncio.to_thread(get_downloader().get_video_info, file_path)
-                video_kwargs = {'video': FSInputFile(file_path), 'caption': caption, 'supports_streaming': True}
+                video_paths = [file_path]
+                video_kwargs = {'caption': caption, 'supports_streaming': True}
                 if video_info:
                     video_kwargs['width'] = video_info['width']
                     video_kwargs['height'] = video_info['height']
                     video_kwargs['duration'] = video_info['duration']
-                if thumbnail_path and os.path.exists(thumbnail_path): video_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                return await message.answer_video(**video_kwargs)
+                if thumbnail_path and os.path.exists(thumbnail_path):
+                    video_paths.append(thumbnail_path)
+                async def send_video(files):
+                    video_kwargs['video'] = files[0]
+                    if len(files) > 1:
+                        video_kwargs['thumbnail'] = files[1]
+                    return await message.answer_video(**video_kwargs)
+                return await send_with_progress(
+                    send_video, video_paths, status_message=status_message, status_state=status_state,
+                    label="📤 در حال ارسال ویدیو...", task_tracker=_track_background_task,
+                )
         except TelegramNetworkError as e:
             if ('timeout' in str(e).lower() or 'timed out' in str(e).lower()) and attempt < max_retries - 1: await asyncio.sleep((attempt + 1) * 5)
             else: raise
@@ -3150,18 +3820,19 @@ async def send_file_with_retry(message: types.Message, file_path: str, file_type
     return None
 
 async def process_single_url(message: types.Message, url: str, status_message: types.Message = None, status_deleted_flag: dict = None):
-    bot_username = await get_bot_username()
+    if not _accepting_work:
+        return
     if not is_supported_url(url):
         if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
         return
+    bot_username = await get_bot_username()
     
     expanded_url = await expand_short_url(url)
-    if expanded_url: expanded_url = expanded_url.rstrip('\\')
-    url_to_use = expanded_url if expanded_url else url
-    
-    if not is_supported_url(url_to_use):
+    if not expanded_url or not is_supported_url(expanded_url):
         if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
         return
+    expanded_url = expanded_url.rstrip('\\')
+    url_to_use = expanded_url
     
     normalized_url = normalize_url(url_to_use)
     
@@ -3192,20 +3863,20 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                 if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
         else:
             media_group =[]
+            cached_media_types = _cached_media_types(media_type, len(file_ids))
             for i, file_id in enumerate(file_ids):
                 media_caption = caption if i == 0 else None
-                if media_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
-                elif media_type == 'audio':
+                item_type = cached_media_types[i]
+                if item_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
+                elif item_type == 'audio':
                     from aiogram.types import InputMediaAudio
                     media_group.append(InputMediaAudio(media=file_id, caption=media_caption))
                 else: media_group.append(InputMediaPhoto(media=file_id, caption=media_caption))
             
-            chunk_size = 10
-            for i in range(0, len(media_group), chunk_size):
-                chunk = media_group[i:i + chunk_size]
+            for chunk in _chunk_telegram_media(media_group):
                 try:
                     await message.answer_media_group(chunk)
-                    if i == 0 and status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
+                    if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                 except:
                     if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
         return
@@ -3213,7 +3884,7 @@ async def process_single_url(message: types.Message, url: str, status_message: t
     if normalized_url in active_downloads:
         future = active_downloads[normalized_url]
         try:
-            file_ids, file_type = await asyncio.wait_for(future, timeout=300.0) 
+            file_ids, file_type = await _wait_for_active_download(future, timeout=300.0)
             if file_ids:
                 caption = f"@{bot_username}\n🔗 {normalized_url}"
                 cache_id = get_cache_id_for_url(normalized_url)
@@ -3227,22 +3898,24 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                     if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                 else:
                     media_group =[]
+                    cached_media_types = _cached_media_types(file_type, len(file_ids))
                     for i, file_id in enumerate(file_ids):
                         media_caption = caption if i == 0 else None
-                        if file_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
-                        elif file_type == 'audio':
-                             from aiogram.types import InputMediaAudio
-                             media_group.append(InputMediaAudio(media=file_id, caption=media_caption))
+                        item_type = cached_media_types[i]
+                        if item_type == 'video': media_group.append(InputMediaVideo(media=file_id, caption=media_caption))
+                        elif item_type == 'audio':
+                            from aiogram.types import InputMediaAudio
+                            media_group.append(InputMediaAudio(media=file_id, caption=media_caption))
                         else: media_group.append(InputMediaPhoto(media=file_id, caption=media_caption))
                     
-                    chunk_size = 10
-                    for i in range(0, len(media_group), chunk_size):
-                        chunk = media_group[i:i + chunk_size]
+                    for chunk in _chunk_telegram_media(media_group):
                         await message.answer_media_group(chunk)
-                        if i == 0 and status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
+                        if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                 if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                 return
-        except:
+        except asyncio.CancelledError:
+            raise
+        except Exception:
             if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
 
     downloaded_file_info = db.get_downloaded_file(normalized_url)
@@ -3252,17 +3925,24 @@ async def process_single_url(message: types.Message, url: str, status_message: t
         media_type = downloaded_file_info.get('media_type', 'video')
         
         if os.path.exists(file_path):
+            cached_operation = _begin_file_operation(downloaded_file_info.get('task_dir') or os.path.dirname(file_path))
             try:
                 ext = os.path.splitext(file_path)[1].lower()
                 uploaded_file_ids = []
                 
                 if ext in['.jpg', '.jpeg', '.png', '.webp']:
-                    sent_msg = await send_file_with_retry(message, file_path, 'photo', caption=f"@{bot_username}\n🔗 {normalized_url}")
+                    sent_msg = await send_file_with_retry(
+                        message, file_path, 'photo', caption=f"@{bot_username}\n🔗 {normalized_url}",
+                        status_message=status_message, status_state=status_deleted_flag,
+                    )
                     if sent_msg and sent_msg.photo:
                         uploaded_file_ids.append(sent_msg.photo[-1].file_id)
                         file_type = 'photo'
                 elif ext in['.mp3', '.m4a', '.aac', '.ogg', '.wav', '.opus', '.flac']:
-                    sent_msg = await send_file_with_retry(message, file_path, 'audio', caption=f"@{bot_username}\n🔗 {normalized_url}")
+                    sent_msg = await send_file_with_retry(
+                        message, file_path, 'audio', caption=f"@{bot_username}\n🔗 {normalized_url}",
+                        status_message=status_message, status_state=status_deleted_flag,
+                    )
                     if sent_msg and sent_msg.audio:
                         uploaded_file_ids.append(sent_msg.audio.file_id)
                         file_type = 'audio'
@@ -3274,7 +3954,11 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                         if optimized_path and os.path.exists(optimized_path): file_path = optimized_path
                     
                     thumbnail_path = await asyncio.to_thread(get_downloader().generate_thumbnail, file_path, os.path.dirname(file_path), 1.0)
-                    sent_msg = await send_file_with_retry(message, file_path, 'video', caption=f"@{bot_username}\n🔗 {normalized_url}", thumbnail_path=thumbnail_path)
+                    sent_msg = await send_file_with_retry(
+                        message, file_path, 'video', caption=f"@{bot_username}\n🔗 {normalized_url}",
+                        thumbnail_path=thumbnail_path, status_message=status_message,
+                        status_state=status_deleted_flag,
+                    )
                     if sent_msg and sent_msg.video:
                         uploaded_file_ids.append(sent_msg.video.file_id)
                         file_type = 'video'
@@ -3291,37 +3975,55 @@ async def process_single_url(message: types.Message, url: str, status_message: t
             except Exception as e:
                 if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                 return
+            finally:
+                _end_file_operation(cached_operation)
         else:
             db.delete_downloaded_file(normalized_url)
     
     future = asyncio.Future()
     active_downloads[normalized_url] = future
+    delivery_succeeded = False
+    file_operation = None
+    cleanup_requested = False
     global _last_activity_time
     _last_activity_time = time.time()
     
     try:
-        async with download_semaphore:
-            try: files, task_dir = await asyncio.wait_for(asyncio.to_thread(get_downloader().download, url_to_use), timeout=600.0)
-            except asyncio.TimeoutError:
-                await message.answer(f"❌ Таймаут: файл не был скачан за 600 секунд")
-                future.set_result(([], None))
-                if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                return
-            except NameError as e:
-                if '_ProgressState' in str(e): pass
-                else: raise e
+        try:
+            files, task_dir = await _await_download_job(normalized_url, url_to_use, timeout=600.0)
+            if task_dir:
+                file_operation = _begin_file_operation(task_dir)
+        except asyncio.TimeoutError:
+            await message.answer("❌ مهلت دانلود تمام شد؛ دریافت فایل پس از ۶۰۰ ثانیه کامل نشد.")
+            if not future.done(): future.set_result(([], None))
+            if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
+            return
+        except NameError as e:
+            if '_ProgressState' in str(e): pass
+            else: raise e
         
         if not files:
-            await message.answer(f"❌ Не удалось скачать: {url}")
+            await message.answer(f"❌ دانلود انجام نشد: {redact_url(url)}")
             future.set_result(([], None))
             if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-            if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+            cleanup_requested = True
             return
 
-        files.sort()
+        if _is_instagram_download_url(normalized_url):
+            files = [path for path in files if _instagram_album_media_type(path)]
+            files.sort(key=_natural_media_path_key)
+        else:
+            files.sort()
+        if not files:
+            await message.answer("❌ محتوای رسانه‌ای قابل پشتیبانی در این پست پیدا نشد.")
+            future.set_result(([], None))
+            if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
+            cleanup_requested = True
+            return
         caption = f"@{bot_username}\n🔗 {normalized_url}"
         uploaded_file_ids =[]
         file_type = 'video'
+        delivery_failed = False
 
         if len(files) == 1:
                 file_path = files[0]
@@ -3329,7 +4031,10 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                 try:
                     sent_msg = None
                     if ext in['.jpg', '.jpeg', '.png', '.webp']:
-                        sent_msg = await send_file_with_retry(message, file_path, 'photo', caption)
+                        sent_msg = await send_file_with_retry(
+                            message, file_path, 'photo', caption, status_message=status_message,
+                            status_state=status_deleted_flag,
+                        )
                         if sent_msg and sent_msg.photo:
                             uploaded_file_ids.append(sent_msg.photo[-1].file_id)
                             file_type = 'photo'
@@ -3348,32 +4053,59 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                                 with open(metadata_file, 'r', encoding='utf-8') as f: metadata = json.load(f)
                             except: pass
                         if 'soundcloud.com' in normalized_url and thumbnail_path and os.path.exists(thumbnail_path):
-                            try: await message.answer_photo(FSInputFile(thumbnail_path), caption=caption)
+                            try:
+                                await send_with_progress(
+                                    lambda upload_files: message.answer_photo(upload_files[0], caption=caption),
+                                    [thumbnail_path], status_message=status_message,
+                                    status_state=status_deleted_flag, label="📤 در حال ارسال تصویر...",
+                                    task_tracker=_track_background_task,
+                                )
                             except: pass
                         audio_kwargs = {'caption': caption}
                         if metadata:
                             audio_kwargs['title'] = metadata.get('title', 'Track')
                             audio_kwargs['performer'] = metadata.get('uploader', 'Unknown')
-                        if thumbnail_path: audio_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                        try: sent_msg = await message.answer_audio(FSInputFile(file_path), **audio_kwargs)
+                        audio_paths = [file_path]
+                        if thumbnail_path and os.path.exists(thumbnail_path):
+                            audio_paths.append(thumbnail_path)
+                        try:
+                            sent_msg = await send_with_progress(
+                                lambda upload_files: message.answer_audio(
+                                    upload_files[0],
+                                    **audio_kwargs,
+                                    **({'thumbnail': upload_files[1]} if len(upload_files) > 1 else {}),
+                                ),
+                                audio_paths, status_message=status_message,
+                                status_state=status_deleted_flag,
+                                label="📤 در حال ارسال فایل صوتی...",
+                                task_tracker=_track_background_task,
+                            )
                         except TelegramNetworkError as e:
                             if 'timeout' in str(e).lower() or 'timed out' in str(e).lower():
                                 await asyncio.sleep(5)
-                                sent_msg = await message.answer_audio(FSInputFile(file_path), **audio_kwargs)
+                                sent_msg = await send_with_progress(
+                                    lambda upload_files: message.answer_audio(
+                                        upload_files[0],
+                                        **audio_kwargs,
+                                        **({'thumbnail': upload_files[1]} if len(upload_files) > 1 else {}),
+                                    ),
+                                    audio_paths, status_message=status_message,
+                                    status_state=status_deleted_flag,
+                                    label="📤 در حال ارسال فایل صوتی...",
+                                    task_tracker=_track_background_task,
+                                )
                             else: raise
                         
                         if sent_msg and sent_msg.audio:
                             uploaded_file_ids.append(sent_msg.audio.file_id)
                             file_type = 'audio'
+                            delivery_succeeded = True
                             if uploaded_file_ids:
                                 cache_id_audio = db.save_file_to_cache(normalized_url, uploaded_file_ids, file_type, message.from_user.id)
                                 if cache_id_audio and sent_msg:
                                     try: await bot.edit_message_reply_markup(chat_id=message.chat.id, message_id=sent_msg.message_id, reply_markup=get_convert_keyboard(cache_id=cache_id_audio, bot_username=bot_username))
                                     except: pass
-                            if ENABLE_CLEANUP:
-                                try:
-                                    if os.path.exists(file_path): os.remove(file_path)
-                                except: pass
+                            # The local audio remains available until its SQLite expiry.
                     else:
                         file_size = os.path.getsize(file_path)
                         needs_compression = file_size > TELEGRAM_UPLOAD_LIMIT
@@ -3381,7 +4113,7 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                         
                         if needs_compression:
                             if status_message:
-                                try: await status_message.edit_text(f"⏳ Видео больше 50МБ, сжимаю...")
+                                try: await status_message.edit_text(f"⏳ حجم ویدیو بیش از ۵۰ مگابایت است؛ در حال فشرده‌سازی...")
                                 except: pass
                             async with optimization_semaphore:
                                 optimized_path = await asyncio.to_thread(get_downloader().compress_video, file_path, task_dir, target_size_mb=COMPRESS_TARGET_MB)
@@ -3391,7 +4123,10 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                             file_path_to_send = file_path
                         
                         thumbnail_path = await asyncio.to_thread(get_downloader().generate_thumbnail, file_path_to_send, task_dir, 1.0)
-                        sent_msg = await send_file_with_retry(message, file_path_to_send, 'video', caption, thumbnail_path=thumbnail_path)
+                        sent_msg = await send_file_with_retry(
+                            message, file_path_to_send, 'video', caption, thumbnail_path=thumbnail_path,
+                            status_message=status_message, status_state=status_deleted_flag,
+                        )
                         if sent_msg and sent_msg.video:
                             uploaded_file_ids.append(sent_msg.video.file_id)
                             file_type = 'video'
@@ -3424,17 +4159,19 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                         # cleanup_expired_files_periodically удалит после истечения срока.
                         # Очищаем только если это фото (для них convert не нужен)
                         if ENABLE_CLEANUP and file_type == 'photo' and 'task_dir' in locals() and task_dir:
-                            asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
+                            cleanup_requested = True
                         unload_heavy_modules()
                         
                 except TelegramEntityTooLarge as e:
-                    await message.answer(f"❌ Файл слишком большой для отправки в Telegram.\n\nОшибка: {str(e)}\n\nРазмер файла превышает лимит Telegram (обычно 50 МБ для видео).")
+                    db.delete_downloaded_file_for_task(normalized_url, task_dir)
+                    await message.answer(f"❌ فایل برای ارسال در تلگرام بیش از حد بزرگ است.\n\nجزئیات: {str(e)}\n\nحجم فایل از محدودیت تلگرام بیشتر است (معمولاً ۵۰ مگابایت برای ویدیو).")
                     if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                    if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+                    cleanup_requested = True
                 except Exception as e:
-                    await message.answer(f"❌ Произошла ошибка при отправке файла.\n\nОшибка: {str(e)}")
+                    db.delete_downloaded_file_for_task(normalized_url, task_dir)
+                    await message.answer(f"❌ هنگام ارسال فایل خطایی رخ داد.\n\nجزئیات: {str(e)}")
                     if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                    if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+                    cleanup_requested = True
 
         else:
                 if 'soundcloud.com' in normalized_url:
@@ -3455,27 +4192,40 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                         if metadata:
                             audio_kwargs['title'] = metadata.get('title', 'Track')
                             audio_kwargs['performer'] = metadata.get('uploader', 'Unknown')
-                        if thumbnail_path: audio_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
+                        audio_paths = [file_path]
+                        if thumbnail_path and os.path.exists(thumbnail_path):
+                            audio_paths.append(thumbnail_path)
                         try:
-                            sent_msg = await message.answer_audio(FSInputFile(file_path), **audio_kwargs)
+                            sent_msg = await send_with_progress(
+                                lambda upload_files: message.answer_audio(
+                                    upload_files[0],
+                                    **audio_kwargs,
+                                    **({'thumbnail': upload_files[1]} if len(upload_files) > 1 else {}),
+                                ),
+                                audio_paths, status_message=status_message,
+                                status_state=status_deleted_flag,
+                                label="📤 در حال ارسال فایل صوتی...",
+                                task_tracker=_track_background_task,
+                            )
                             if sent_msg and sent_msg.audio:
                                 uploaded_file_ids.append(sent_msg.audio.file_id)
                                 file_type = 'audio'
+                                delivery_succeeded = True
                                 if uploaded_file_ids: db.save_file_to_cache(normalized_url, uploaded_file_ids, file_type, message.from_user.id)
                                 if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                                if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
                                 return
                         except Exception as e:
-                            await message.answer(f"❌ Произошла ошибка при отправке файла.\n\nОшибка: {str(e)}")
+                            db.delete_downloaded_file_for_task(normalized_url, task_dir)
+                            await message.answer(f"❌ هنگام ارسال فایل خطایی رخ داد.\n\nجزئیات: {str(e)}")
                             if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                            if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+                            cleanup_requested = True
                             return
                 
-                carousel_type = 'photo'
+                carousel_media_types = []
                 optimized_files_map = {}
                 for i, file_path in enumerate(files):
                     ext = os.path.splitext(file_path)[1].lower()
-                    if ext in['.mp4', '.mov', '.avi', '.mkv']:
+                    if ext in['.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm']:
                         file_size = os.path.getsize(file_path)
                         if file_size > TELEGRAM_UPLOAD_LIMIT:
                             async with optimization_semaphore:
@@ -3483,25 +4233,48 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                             if optimized_path and os.path.exists(optimized_path): optimized_files_map[i] = optimized_path
                 
                 media_group =[]
+                media_source_indices = []
                 for i, file_path in enumerate(files):
                     ext = os.path.splitext(file_path)[1].lower()
                     media_caption = caption if i == 0 else None
                     if i in optimized_files_map: file_path = optimized_files_map[i]
                     if ext in ['.jpg', '.jpeg', '.png', '.webp']:
                         media_group.append(InputMediaPhoto(media=FSInputFile(file_path), caption=media_caption))
-                        carousel_type = 'photo'
-                    elif ext in['.mp4', '.mov', '.avi', '.mkv']:
+                        media_source_indices.append(i)
+                        carousel_media_types.append('photo')
+                    elif ext in['.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm']:
                         media_group.append(InputMediaVideo(media=FSInputFile(file_path), caption=media_caption))
-                        carousel_type = 'video'
+                        media_source_indices.append(i)
+                        carousel_media_types.append('video')
                 
-                chunk_size = 10
-                for i in range(0, len(media_group), chunk_size):
-                    chunk = media_group[i:i + chunk_size]
-                    try:
-                        sent_messages = await message.answer_media_group(chunk)
-                        chunk_files = files[i:i + chunk_size]
+                all_media_paths = [item.media.path for item in media_group]
+                upload_progress = UploadProgress(
+                    all_media_paths,
+                    status_message=status_message,
+                    status_state=status_deleted_flag,
+                    label="📤 در حال ارسال آلبوم...",
+                    task_tracker=_track_background_task,
+                )
+                async with upload_progress:
+                    media_offset = 0
+                    for chunk in _chunk_telegram_media(media_group):
+                        upload_chunk = [
+                            item.model_copy(update={"media": upload_progress.input_file(item.media.path)})
+                            for item in chunk
+                        ]
+                        try:
+                            upload_progress.operation_started = True
+                            sent_messages = await message.answer_media_group(upload_chunk)
+                        except Exception as e:
+                            delivery_failed = True
+                            await upload_progress.fail(type(e).__name__)
+                            await message.answer(f"❌ هنگام ارسال فایل خطایی رخ داد.\n\nجزئیات: {str(e)}")
+                            if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
+                            cleanup_requested = True
+                            break
                         for msg_idx, sent_msg in enumerate(sent_messages):
-                            file_idx = i + msg_idx
+                            media_idx = media_offset + msg_idx
+                            file_idx = media_source_indices[media_idx]
                             if sent_msg.photo:
                                 uploaded_file_ids.append(sent_msg.photo[-1].file_id)
                                 if ENABLE_CLEANUP and file_idx < len(files):
@@ -3518,45 +4291,54 @@ async def process_single_url(message: types.Message, url: str, status_message: t
                                     try:
                                         if os.path.exists(files[file_idx]): os.remove(files[file_idx])
                                     except: pass
-                        if i == 0 and status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                    except Exception as e:
-                        await message.answer(f"❌ Произошла ошибка при отправке файла.\n\nОшибка: {str(e)}")
-                        if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-                        if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir: await asyncio.to_thread(get_downloader().cleanup, task_dir)
+                        media_offset += len(chunk)
                 
-                if uploaded_file_ids:
+                if uploaded_file_ids and not delivery_failed:
+                    delivery_succeeded = True
+                    carousel_type = _encode_carousel_media_types(carousel_media_types)
                     db.save_file_to_cache(normalized_url, uploaded_file_ids, carousel_type, message.from_user.id)
                     file_type = carousel_type
                     if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
                     if ENABLE_CLEANUP and 'task_dir' in locals() and task_dir:
                         await asyncio.sleep(1)
-                        asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
+                        cleanup_requested = True
+                elif delivery_failed:
+                    db.delete_downloaded_file_for_task(normalized_url, task_dir)
         
-        result = (uploaded_file_ids, file_type)
+        result = (None, None) if delivery_failed else (uploaded_file_ids, file_type)
         if not future.done(): future.set_result(result)
             
     except Exception as e:
+        if 'task_dir' in locals() and task_dir:
+            db.delete_downloaded_file_for_task(normalized_url, task_dir)
         if is_supported_url(url):
-            friendly_error = "Внутренняя ошибка сервиса. Пожалуйста, попробуйте еще раз." if "partially initialized module" in str(e).lower() or "has no attribute" in str(e).lower() else "Контент недоступен или требуется авторизация. Возможно, видео приватное." if "requested content is not available" in str(e).lower() or "login required" in str(e).lower() or "private" in str(e).lower() else "Не удалось получить доступ к медиафайлу по техническим причинам." if "yt_dlp" in str(e).lower() or "pytubefix" in str(e).lower() else "Не удалось загрузить файл. Попробуйте позже."
-            await message.answer(f"❌ Произошла ошибка при обработке.\n\nПричина: {friendly_error}\n\nURL: {url}")
+            friendly_error = "خطای داخلی سرویس. لطفاً دوباره تلاش کنید." if "partially initialized module" in str(e).lower() or "has no attribute" in str(e).lower() else "محتوا در دسترس نیست یا برای مشاهده به احراز هویت نیاز دارد؛ ممکن است ویدیو خصوصی باشد." if "requested content is not available" in str(e).lower() or "login required" in str(e).lower() or "private" in str(e).lower() else "به‌دلیل یک مشکل فنی دسترسی به فایل رسانه‌ای ممکن نشد." if "yt_dlp" in str(e).lower() or "pytubefix" in str(e).lower() else "دریافت فایل انجام نشد. لطفاً بعداً دوباره تلاش کنید."
+            await message.answer(f"❌ هنگام پردازش خطایی رخ داد.\n\nدلیل: {friendly_error}\n\nURL: {redact_url(url)}")
         if not future.done(): future.set_result(([], None))
         if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-        if ENABLE_CLEANUP and 'task_dir' in locals(): asyncio.create_task(asyncio.to_thread(get_downloader().cleanup, task_dir))
+        cleanup_requested = True
     finally:
+        if not delivery_succeeded and 'task_dir' in locals() and task_dir:
+            db.delete_downloaded_file_for_task(normalized_url, task_dir)
+            cleanup_requested = True
+        _end_file_operation(file_operation)
+        if ENABLE_CLEANUP and cleanup_requested and 'task_dir' in locals() and task_dir:
+            if delivery_succeeded:
+                _schedule_directory_cleanup(task_dir)
+            else:
+                await _await_background_thread(get_downloader().cleanup, task_dir, kind="cleanup", name="failed-delivery-cleanup")
+        _finish_active_download(normalized_url, future)
         if status_deleted_flag is not None: await delete_status_message_safe(status_message, status_deleted_flag)
-        pass
 
 @dp.message(F.video)
 async def handle_video_file(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer(f"👋 Для использования бота подпишитесь на канал @{CHANNEL_USERNAME}", reply_markup=get_subscription_keyboard())
     db.add_user(message.from_user)
     cache_id = db.save_file_to_cache(f"user_video_{message.from_user.id}_{message.message_id}",[message.video.file_id], 'video', message.from_user.id)
     bot_username = await get_bot_username()
-    await message.answer("✅ Получил файл", reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username))
+    await message.answer("✅ فایل دریافت شد.", reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username))
 
 @dp.message(F.audio | F.document)
 async def handle_audio_file(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer(f"👋 Для использования бота подпишитесь на канал @{CHANNEL_USERNAME}", reply_markup=get_subscription_keyboard())
     db.add_user(message.from_user)
     if message.audio: file_id = message.audio.file_id
     elif message.document:
@@ -3567,7 +4349,7 @@ async def handle_audio_file(message: types.Message):
     else: return
     cache_id = db.save_file_to_cache(f"user_audio_{message.from_user.id}_{message.message_id}",[file_id], 'audio', message.from_user.id)
     bot_username = await get_bot_username()
-    await message.answer("✅ Получил файл", reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username))
+    await message.answer("✅ فایل دریافت شد.", reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username))
 
 def add_message_to_batch(user_id, message):
     current_time = time.time()
@@ -3619,9 +4401,10 @@ async def process_batch(user_id):
 async def process_voice_batch(voice_messages):
     if not voice_messages: return
     first_message = voice_messages[0]
-    status_msg = await first_message.answer(f"🎙️ Обрабатываю {len(voice_messages)} сообщений...[░░░░░░░░░░] 0%")
+    status_msg = await first_message.answer(f"🎙️ در حال پردازش {len(voice_messages)} پیام...[░░░░░░░░░░] 0%")
+    upload_status_state = {}
     try:
-        await status_msg.edit_text(f"🎙️ Скачиваю {len(voice_messages)} файлов... [██░░░░░░░░] 20%")
+        await status_msg.edit_text(f"🎙️ در حال دریافت {len(voice_messages)} فایل... [██░░░░░░░░] 20%")
         downloaded_files, file_unique_ids, file_ids, voice_types = [],[],[],[]
         for i, message in enumerate(voice_messages):
             if message.content_type == 'voice': file_content, input_extension = message.voice, 'ogg'
@@ -3638,10 +4421,10 @@ async def process_voice_batch(voice_messages):
         if _stt_api_enabled():
             # dreamASR принимает ogg/mp4 напрямую и сам всё конвертирует —
             # локальная pydub-«оптимизация» на одноядерном сервере только жгла CPU.
-            await status_msg.edit_text(f"🎙️ Отправляю в dreamASR... [████░░░░░░] 40%")
+            await status_msg.edit_text(f"🎙️ در حال ارسال به dreamASR... [████░░░░░░] 40%")
             audio_files = list(downloaded_files)
         else:
-            await status_msg.edit_text(f"🎙️ Оптимизирую аудио... [████░░░░░░] 40%")
+            await status_msg.edit_text(f"🎙️ در حال بهینه‌سازی صدا... [████░░░░░░] 40%")
             from pydub import AudioSegment
             audio_files =[]
             for temp_input_path in downloaded_files:
@@ -3652,7 +4435,7 @@ async def process_voice_batch(voice_messages):
                 audio_files.append(temp_audio_path)
         unload_heavy_modules()
         
-        await status_msg.edit_text(f"🎙️ Расшифровываю {len(voice_messages)} сообщений... [██████░░░░] 60%")
+        await status_msg.edit_text(f"🎙️ در حال پیاده‌سازی گفتار در {len(voice_messages)} پیام... [██████░░░░] 60%")
         with ThreadPoolExecutor(max_workers=min(len(audio_files), 16)) as executor:
             future_to_index = {executor.submit(transcribe_audio_segments, af): i for i, af in enumerate(audio_files)}
             transcribed_texts = [None] * len(audio_files)
@@ -3660,17 +4443,17 @@ async def process_voice_batch(voice_messages):
                 try: transcribed_texts[future_to_index[future]] = future.result()
                 except: transcribed_texts[future_to_index[future]] = ""
         
-        await status_msg.edit_text(f"📝 Объединяю результаты... [████████░░] 80%")
+        await status_msg.edit_text(f"📝 در حال ادغام نتیجه‌ها... [████████░░] 80%")
         combined_text, valid_transcriptions = "", 0
         for i, (text, message) in enumerate(zip(transcribed_texts, voice_messages)):
             if text and text.strip():
-                message_type = "Голосовое" if message.content_type == 'voice' else "Видеосообщение"
+                message_type = "پیام صوتی" if message.content_type == 'voice' else "پیام ویدیویی"
                 combined_text += f"\n\n--- {message_type} {i+1} ---\n{text}"
                 valid_transcriptions += 1
         combined_text = combined_text.strip()
         
         if not combined_text or valid_transcriptions == 0:
-            await status_msg.edit_text("❌ Не удалось распознать речь ни в одном из сообщений. Попробуйте записать заново.")
+            await status_msg.edit_text("❌ گفتار هیچ‌یک از پیام‌ها شناسایی نشد. لطفاً دوباره ضبط کنید.")
             return
         
         user_id = first_message.from_user.id
@@ -3680,10 +4463,10 @@ async def process_voice_batch(voice_messages):
                 try: db.save_activity(user_id, 'transcription', source=file_unique_id, text=text, file_id=file_id, voice_type=voice_type)
                 except: pass
         
-        await status_msg.edit_text(f"✅ Обработка завершена![██████████] 100%")
+        await status_msg.edit_text(f"✅ پردازش کامل شد![██████████] 100%")
         
         count = len(voice_messages)
-        message_count_text = "1 сообщение" if count == 1 else f"{count} сообщения" if count in [2, 3, 4] else f"{count} сообщений"
+        message_count_text = f"{count} پیام"
         
         markup = None
         if len(voice_messages) > 1 and file_unique_ids:
@@ -3691,7 +4474,7 @@ async def process_voice_batch(voice_messages):
             callback_data = f"batch_summarize:{ids_str}"
             clean_cb = f"batch_clean:{ids_str}"
             if len(callback_data) <= 64 and len(clean_cb) <= 64:
-                markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="общее саммари", callback_data=callback_data), InlineKeyboardButton(text="привести в порядок", callback_data=clean_cb)]])
+                markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="خلاصهٔ کلی", callback_data=callback_data), InlineKeyboardButton(text="پاک‌سازی متن", callback_data=clean_cb)]])
             else:
                 user_id_batch = first_message.from_user.id
                 batch_id = db.save_batch_summary(user_id_batch, combined_text)
@@ -3699,38 +4482,45 @@ async def process_voice_batch(voice_messages):
                     callback_data = f"batch_summarize:B{batch_id}"
                     clean_cb = f"batch_clean:B{batch_id}"
                     if len(callback_data) <= 64 and len(clean_cb) <= 64:
-                        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="общее саммари", callback_data=callback_data), InlineKeyboardButton(text="привести в порядок", callback_data=clean_cb)]])
+                        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="خلاصهٔ کلی", callback_data=callback_data), InlineKeyboardButton(text="پاک‌سازی متن", callback_data=clean_cb)]])
         elif file_unique_ids:
             single_id = file_unique_ids[0]
             if len(f"summarize:{single_id}") <= 64:
-                markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="саммари", callback_data=f"summarize:{single_id}"), InlineKeyboardButton(text="привести в порядок", callback_data=f"clean:{single_id}")]])
+                markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="خلاصه‌سازی", callback_data=f"summarize:{single_id}"), InlineKeyboardButton(text="پاک‌سازی متن", callback_data=f"clean:{single_id}")]])
 
-        full_text = f"<b>📝 Расшифровка {message_count_text}:</b>\n{combined_text}"
+        full_text = f"<b>📝 متن پیاده‌سازی‌شدهٔ {message_count_text}:</b>\n{combined_text}"
         if len(full_text) > MAX_MESSAGE_LENGTH:
             txt_filename = f"transcription_batch_{int(time.time())}.txt"
             txt_path = os.path.join("downloads", txt_filename)
             os.makedirs("downloads", exist_ok=True)
             with open(txt_path, 'w', encoding='utf-8') as f:
-                f.write(f"Расшифровка {message_count_text}\nДата: {time.strftime('%Y-%m-%d %H:%M:%S')}\n" + "="*50 + "\n" + combined_text)
+                f.write(f"متن پیاده‌سازی‌شدهٔ {message_count_text}\nتاریخ: {time.strftime('%Y-%m-%d %H:%M:%S')}\n" + "="*50 + "\n" + combined_text)
             with open(txt_path, 'rb') as f:
-                await first_message.answer_document(FSInputFile(txt_path, filename=txt_filename), caption=f"📝 Расшифровка {message_count_text}\n\nОбщий размер: {len(combined_text)} символов\nФайл создан из-за ограничений Telegram", reply_to_message_id=first_message.message_id, reply_markup=markup)
+                await send_with_progress(
+                    lambda files: first_message.answer_document(
+                        files[0], caption=f"📝 متن پیاده‌سازی‌شدهٔ {message_count_text}\n\nاندازهٔ کل: {len(combined_text)} نویسه\nفایل به‌دلیل محدودیت‌های تلگرام ایجاد شد",
+                        reply_to_message_id=first_message.message_id, reply_markup=markup,
+                    ),
+                    [txt_path], status_message=status_msg, status_state=upload_status_state,
+                    label="📤 در حال ارسال متن پیاده‌سازی‌شده...", task_tracker=_track_background_task,
+                )
             os.remove(txt_path)
         else:
             try: await first_message.answer(text=full_text, parse_mode="HTML", reply_to_message_id=first_message.message_id, reply_markup=markup)
-            except Exception as e: await first_message.answer(f"📝 Расшифровка {message_count_text}:\n{combined_text}", reply_to_message_id=first_message.message_id, reply_markup=markup)
+            except Exception as e: await first_message.answer(f"📝 متن پیاده‌سازی‌شدهٔ {message_count_text}:\n{combined_text}", reply_to_message_id=first_message.message_id, reply_markup=markup)
             
-        try: await status_msg.delete()
-        except: pass
+        if not upload_status_state.get("preserve_upload_result"):
+            try: await status_msg.delete()
+            except: pass
         for file_path in downloaded_files + audio_files:
             if os.path.exists(file_path):
                 try: os.remove(file_path)
                 except: pass
     except Exception as e:
-        await status_msg.edit_text(f"❌ Ошибка при обработке батча голосовых сообщений: {str(e)}")
+        await status_msg.edit_text(f"❌ هنگام پردازش دستهٔ پیام‌های صوتی خطایی رخ داد: {str(e)}")
 
 @dp.message(F.photo)
 async def handle_photo(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer("👋 для использования бота нужно подписаться на канал:", reply_markup=get_subscription_keyboard())
     db.add_user(message.from_user)
     try:
         photo = message.photo[-1]
@@ -3741,7 +4531,7 @@ async def handle_photo(message: types.Message):
         if qr_text:
             try: db.save_activity(message.from_user.id, 'qr-decode', source='photo', text=qr_text[:2000])
             except: pass
-            return await message.answer(f"📱 **QR-код расшифрован:**\n\n`{qr_text}`", parse_mode="Markdown")
+            return await message.answer(f"📱 **متن کد QR:**\n\n`{qr_text}`", parse_mode="Markdown")
         
         caption = message.caption
         if caption:
@@ -3751,7 +4541,7 @@ async def handle_photo(message: types.Message):
                 bot_username = await get_bot_username()
                 filtered_urls =[u for u in urls if is_supported_url(u) and f't.me/{bot_username}' not in u.lower() and f'telegram.me/{bot_username}' not in u.lower()]
                 if filtered_urls:
-                    status_msg = await message.answer("⏳ скачиваю...")
+                    status_msg = await message.answer("⏳ در حال دانلود...")
                     status_deleted_flag = {'deleted': False}
                     for url in filtered_urls: await process_single_url(message, url, status_msg, status_deleted_flag)
                     try: await delete_status_message_safe(status_msg, status_deleted_flag)
@@ -3760,7 +4550,6 @@ async def handle_photo(message: types.Message):
 
 @dp.message(F.voice | F.video_note)
 async def handle_voice_or_video_note(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer(f"👋 Для использования бота подпишитесь на канал @{CHANNEL_USERNAME}", reply_markup=get_subscription_keyboard())
     db.add_user(message.from_user)
     add_message_to_batch(message.from_user.id, message)
 
@@ -3786,89 +4575,90 @@ def _resolve_transcription_payload(payload: str, user_id: int):
             texts.append(t)
     if not texts:
         return None
-    return "\n\n".join(f"--- Сообщение {i+1} ---\n{t}" for i, t in enumerate(texts))
+    return "\n\n".join(f"--- پیام {i+1} ---\n{t}" for i, t in enumerate(texts))
 
 @dp.callback_query(F.data.startswith("summarize:"))
 async def handle_summarize_callback(callback: CallbackQuery):
-    if not await is_subscribed(callback.from_user.id): return await callback.answer("❌ Подпишитесь на канал для использования бота", show_alert=True)
     try:
         payload = callback.data.split(":", 1)[1] if ":" in callback.data else ""
         transcribed_text = _resolve_transcription_payload(payload, callback.from_user.id)
-        if not transcribed_text: return await callback.answer("❌ Не удалось найти текст для саммари", show_alert=True)
-        await callback.answer("📝 Создаю саммари...")
-        summary_msg = await callback.message.answer("📝 Делаю саммари...")
+        if not transcribed_text: return await callback.answer("❌ متن موردنیاز برای خلاصه‌سازی پیدا نشد.", show_alert=True)
+        await callback.answer("📝 در حال تهیهٔ خلاصه...")
+        summary_msg = await callback.message.answer("📝 در حال تهیهٔ خلاصه...")
         summary = await generate_summary(transcribed_text)
         if summary.startswith("❌"): await summary_msg.edit_text(summary)
         else:
-            await summary_msg.edit_text(f"<b>📝 Саммари:</b>\n\n{summary}", parse_mode="HTML")
+            await summary_msg.edit_text(f"<b>📝 خلاصه:</b>\n\n{summary}", parse_mode="HTML")
             try: db.save_activity(callback.from_user.id, 'summary', source=payload, text=summary)
             except: pass
-    except Exception as e: await callback.answer(f"❌ Ошибка при создании саммари: {str(e)}", show_alert=True)
+    except Exception as e: await callback.answer(f"❌ هنگام تهیهٔ خلاصه خطایی رخ داد: {str(e)}", show_alert=True)
 
 @dp.callback_query(F.data.startswith("batch_summarize:"))
 async def handle_batch_summarize_callback(callback: CallbackQuery):
-    if not await is_subscribed(callback.from_user.id): return await callback.answer("❌ Подпишитесь на канал для использования бота", show_alert=True)
     try:
         payload = callback.data.split(":", 1)[1] if ":" in callback.data else ""
         combined_text = _resolve_transcription_payload(payload, callback.from_user.id)
-        if not combined_text: return await callback.answer("❌ Не найдено текстов для саммари", show_alert=True)
-        await callback.answer("📝 Создаю общий саммари...")
-        summary_msg = await callback.message.answer("📝 Делаю общий саммари...")
+        if not combined_text: return await callback.answer("❌ متنی برای خلاصه‌سازی پیدا نشد.", show_alert=True)
+        await callback.answer("📝 در حال تهیهٔ خلاصهٔ کلی...")
+        summary_msg = await callback.message.answer("📝 در حال تهیهٔ خلاصهٔ کلی...")
         summary = await generate_summary(combined_text)
         if summary.startswith("❌"): await summary_msg.edit_text(summary)
         else:
-            await summary_msg.edit_text(f"<b>📝 Общий саммари:</b>\n\n{summary}", parse_mode="HTML")
+            await summary_msg.edit_text(f"<b>📝 خلاصهٔ کلی:</b>\n\n{summary}", parse_mode="HTML")
             try: db.save_activity(callback.from_user.id, 'summary', source=payload, text=summary)
             except: pass
-    except Exception as e: await callback.answer(f"❌ Ошибка при создании общего саммари: {str(e)}", show_alert=True)
+    except Exception as e: await callback.answer(f"❌ هنگام تهیهٔ خلاصهٔ کلی خطایی رخ داد: {str(e)}", show_alert=True)
 
 @dp.callback_query(F.data.startswith("clean:"))
 async def handle_clean_callback(callback: CallbackQuery):
-    if not await is_subscribed(callback.from_user.id): return await callback.answer("❌ Подпишитесь на канал для использования бота", show_alert=True)
     try:
         payload = callback.data.split(":", 1)[1] if ":" in callback.data else ""
         text = _resolve_transcription_payload(payload, callback.from_user.id)
-        if not text: return await callback.answer("❌ Не удалось найти текст", show_alert=True)
-        await callback.answer("🧹 Привожу текст в порядок...")
-        clean_msg = await callback.message.answer("🧹 Привожу текст в порядок...")
+        if not text: return await callback.answer("❌ متن پیدا نشد.", show_alert=True)
+        await callback.answer("🧹 در حال پاک‌سازی متن...")
+        clean_msg = await callback.message.answer("🧹 در حال پاک‌سازی متن...")
         cleaned = await generate_clean_text(text)
         if cleaned.startswith("❌"): await clean_msg.edit_text(cleaned)
         else:
-            await clean_msg.edit_text(f"<b>✨ Текст приведён в порядок:</b>\n\n{cleaned}", parse_mode="HTML")
+            await clean_msg.edit_text(f"<b>✨ متن پاک‌سازی شد:</b>\n\n{cleaned}", parse_mode="HTML")
             try: db.save_activity(callback.from_user.id, 'clean', source=payload, text=cleaned)
             except: pass
-    except Exception as e: await callback.answer(f"❌ Ошибка: {str(e)}", show_alert=True)
+    except Exception as e: await callback.answer(f"❌ جزئیات: {str(e)}", show_alert=True)
 
 @dp.callback_query(F.data.startswith("batch_clean:"))
 async def handle_batch_clean_callback(callback: CallbackQuery):
-    if not await is_subscribed(callback.from_user.id): return await callback.answer("❌ Подпишитесь на канал для использования бота", show_alert=True)
     try:
         payload = callback.data.split(":", 1)[1] if ":" in callback.data else ""
         combined_text = _resolve_transcription_payload(payload, callback.from_user.id)
-        if not combined_text: return await callback.answer("❌ Не найдено текстов", show_alert=True)
-        await callback.answer("🧹 Привожу текст в порядок...")
-        clean_msg = await callback.message.answer("🧹 Привожу текст в порядок...")
+        if not combined_text: return await callback.answer("❌ متنی پیدا نشد.", show_alert=True)
+        await callback.answer("🧹 در حال پاک‌سازی متن...")
+        clean_msg = await callback.message.answer("🧹 در حال پاک‌سازی متن...")
         cleaned = await generate_clean_text(combined_text)
         if cleaned.startswith("❌"): await clean_msg.edit_text(cleaned)
         else:
-            await clean_msg.edit_text(f"<b>✨ Текст приведён в порядок:</b>\n\n{cleaned}", parse_mode="HTML")
+            await clean_msg.edit_text(f"<b>✨ متن پاک‌سازی شد:</b>\n\n{cleaned}", parse_mode="HTML")
             try: db.save_activity(callback.from_user.id, 'clean', source=payload, text=cleaned)
             except: pass
-    except Exception as e: await callback.answer(f"❌ Ошибка: {str(e)}", show_alert=True)
+    except Exception as e: await callback.answer(f"❌ جزئیات: {str(e)}", show_alert=True)
 
 @dp.message(F.text)
 async def handle_text(message: types.Message):
-    if not await is_subscribed(message.from_user.id): return await message.answer("👋 для использования бота нужно подписаться на канал:", reply_markup=get_subscription_keyboard())
+    if not _accepting_work:
+        return
     db.add_user(message.from_user)
     text = message.text.strip()
     
     if len(text) > 20 and (text.startswith('BAAC') or text.startswith('CAA') or text.startswith('AgAC') or text.startswith('BQAC') or text.startswith('AwAC') or '_' in text or '-' in text):
+        file_operation = None
+        file_path = None
         try:
             file = await bot.get_file(text)
             if file:
-                status_msg = await message.answer("📥 Скачиваю файл...")
+                status_msg = await message.answer("📥 در حال دریافت فایل...")
+                upload_status_state = {}
                 file_path = f"downloads/temp_{uuid.uuid4()}/{file.file_path.split('/')[-1]}"
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                file_operation = _begin_file_operation(os.path.dirname(file_path))
                 await bot.download_file(file.file_path, file_path)
                 
                 file_ext = os.path.splitext(file_path)[1].lower()
@@ -3881,29 +4671,54 @@ async def handle_text(message: types.Message):
                 if is_voice or file_ext in ['.oga']:
                     file_type = 'audio'
                     try:
-                        sent_msg = await message.answer_voice(text, caption=f"🎤 Голосовое сообщение ({file_size_mb:.2f} МБ)")
+                        sent_msg = await message.answer_voice(text, caption=f"🎤 پیام صوتی ({file_size_mb:.2f} مگابایت)")
                         if sent_msg and sent_msg.voice: uploaded_file_ids.append(sent_msg.voice.file_id)
                     except:
-                        sent_msg = await message.answer_audio(FSInputFile(file_path), caption=f"🎤 Голосовое сообщение ({file_size_mb:.2f} МБ)")
+                        sent_msg = await send_with_progress(
+                            lambda files: message.answer_audio(files[0], caption=f"🎤 پیام صوتی ({file_size_mb:.2f} مگابایت)"),
+                            [file_path], status_message=status_msg, status_state=upload_status_state,
+                            label="📤 در حال ارسال پیام صوتی...", task_tracker=_track_background_task,
+                        )
                         if sent_msg and sent_msg.audio: uploaded_file_ids.append(sent_msg.audio.file_id)
                 elif file_ext in ['.mp4', '.mov', '.avi', '.webm']:
                     file_type = 'video'
                     thumbnail_path = await asyncio.to_thread(get_downloader().generate_thumbnail, file_path, os.path.dirname(file_path), 1.0)
-                    video_kwargs = {'video': FSInputFile(file_path), 'caption': f"📹 Видео файл ({file_size_mb:.2f} МБ)", 'supports_streaming': True}
-                    if thumbnail_path and os.path.exists(thumbnail_path): video_kwargs['thumbnail'] = FSInputFile(thumbnail_path)
-                    sent_msg = await message.answer_video(**video_kwargs)
+                    video_paths = [file_path]
+                    if thumbnail_path and os.path.exists(thumbnail_path):
+                        video_paths.append(thumbnail_path)
+                    sent_msg = await send_with_progress(
+                        lambda files: message.answer_video(
+                            video=files[0], caption=f"📹 فایل ویدیویی ({file_size_mb:.2f} مگابایت)",
+                            supports_streaming=True,
+                            **({'thumbnail': files[1]} if len(files) > 1 else {}),
+                        ),
+                        video_paths, status_message=status_msg, status_state=upload_status_state,
+                        label="📤 در حال ارسال ویدیو...", task_tracker=_track_background_task,
+                    )
                     if sent_msg and sent_msg.video: uploaded_file_ids.append(sent_msg.video.file_id)
                 elif file_ext in['.mp3', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.opus', '.flac']:
                     file_type = 'audio'
-                    sent_msg = await message.answer_audio(FSInputFile(file_path), caption=f"🎵 Аудио файл ({file_size_mb:.2f} МБ)")
+                    sent_msg = await send_with_progress(
+                        lambda files: message.answer_audio(files[0], caption=f"🎵 فایل صوتی ({file_size_mb:.2f} مگابایت)"),
+                        [file_path], status_message=status_msg, status_state=upload_status_state,
+                        label="📤 در حال ارسال فایل صوتی...", task_tracker=_track_background_task,
+                    )
                     if sent_msg and sent_msg.audio: uploaded_file_ids.append(sent_msg.audio.file_id)
                 elif file_ext in['.jpg', '.jpeg', '.png', '.webp', '.gif']:
                     file_type = 'photo'
-                    sent_msg = await message.answer_photo(FSInputFile(file_path), caption=f"🖼️ Изображение ({file_size_mb * 1024:.2f} КБ)")
+                    sent_msg = await send_with_progress(
+                        lambda files: message.answer_photo(files[0], caption=f"🖼️ تصویر ({file_size_mb * 1024:.2f} کیلوبایت)"),
+                        [file_path], status_message=status_msg, status_state=upload_status_state,
+                        label="📤 در حال ارسال تصویر...", task_tracker=_track_background_task,
+                    )
                     if sent_msg and sent_msg.photo: uploaded_file_ids.append(sent_msg.photo[-1].file_id)
                 else:
                     file_type = 'document'
-                    sent_msg = await message.answer_document(FSInputFile(file_path), caption=f"📄 Файл ({file_size_mb:.2f} МБ)")
+                    sent_msg = await send_with_progress(
+                        lambda files: message.answer_document(files[0], caption=f"📄 فایل ({file_size_mb:.2f} مگابایت)"),
+                        [file_path], status_message=status_msg, status_state=upload_status_state,
+                        label="📤 در حال ارسال فایل...", task_tracker=_track_background_task,
+                    )
                     if sent_msg and sent_msg.document: uploaded_file_ids.append(sent_msg.document.file_id)
                 
                 if uploaded_file_ids and file_type in ['video', 'audio']:
@@ -3912,24 +4727,32 @@ async def handle_text(message: types.Message):
                         try: await bot.edit_message_reply_markup(chat_id=message.chat.id, message_id=sent_msg.message_id, reply_markup=get_convert_keyboard(cache_id=cache_id, bot_username=bot_username))
                         except: pass
                 
-                try: await status_msg.delete()
-                except: pass
+                if not upload_status_state.get("preserve_upload_result"):
+                    try: await status_msg.delete()
+                    except: pass
                 try:
                     if os.path.exists(file_path): os.remove(file_path)
                     if os.path.exists(os.path.dirname(file_path)): os.rmdir(os.path.dirname(file_path))
                 except: pass
+                _end_file_operation(file_operation)
+                file_operation = None
                 return
         except: pass
+        finally:
+            if file_operation:
+                _end_file_operation(file_operation)
+                if file_path:
+                    _schedule_directory_cleanup(os.path.dirname(file_path))
 
     urls = re.findall(URL_PATTERN, message.text)
-    if not urls: return await message.answer("📎 отправь мне ссылку из поддерживаемых мною платформ или file_id файла из Telegram")
+    if not urls: return await message.answer("📎 پیوندی از پلتفرم‌های پشتیبانی‌شده یا شناسهٔ فایل تلگرام را بفرست.")
     
     urls =[u if u.startswith(('http://', 'https://')) else 'https://'+u for u in urls]
     bot_username = await get_bot_username()
     filtered_urls =[u for u in urls if is_supported_url(u) and f't.me/{bot_username}' not in u.lower() and f'telegram.me/{bot_username}' not in u.lower()]
     unsupported_urls =[u for u in urls if not is_supported_url(u)]
     
-    if unsupported_urls: return await message.answer("📎 отправь ссылку из поддерживаемых мною платформ:\n\n📱 Instagram (посты, reels, stories, tv)\n🎵 TikTok\n🎥 YouTube (видео и shorts)\n🎵 SoundCloud")
+    if unsupported_urls: return await message.answer("📎 یکی از پیوندهای پلتفرم‌های پشتیبانی‌شده را بفرست:\n\n📱 Instagram (پست، ریلز و استوری)\n🎵 TikTok\n🎥 YouTube (ویدیو و Shorts)\n🎵 SoundCloud")
     if not filtered_urls: return
     
     unique_urls, seen_normalized =[], set()
@@ -3939,38 +4762,30 @@ async def handle_text(message: types.Message):
             seen_normalized.add(norm)
             unique_urls.append(url)
     
-    status_message = await message.answer("⏳ скачиваю...") if message.chat.type == 'private' else None
+    status_message = await message.answer("⏳ در حال دانلود...") if message.chat.type == 'private' else None
     status_deleted_flag = {'deleted': False}
-    tasks =[asyncio.create_task(process_single_url(message, url, status_message, status_deleted_flag)) for url in unique_urls]
+    # One Telegram message cannot display several concurrent byte counters
+    # without the uploads overwriting one another, so keep batch status generic.
+    progress_status_message = status_message if len(unique_urls) == 1 else None
+    tasks =[asyncio.create_task(process_single_url(message, url, progress_status_message, status_deleted_flag)) for url in unique_urls]
     if tasks:
         try: await asyncio.gather(*tasks, return_exceptions=True)
         except: pass
+    if len(unique_urls) > 1 and status_message:
+        await delete_status_message_safe(status_message, status_deleted_flag)
 
 async def cleanup_expired_files_periodically():
     while True:
-        try:
-            await asyncio.sleep(3600)
-            await asyncio.to_thread(db.cleanup_expired_files)
-        except: pass
+        await asyncio.sleep(3600)
+        await _await_background_thread(get_db().cleanup_expired_files, kind="cleanup", name="expired-file-cleanup")
 
 _last_activity_time = None
 _restart_cooldown = 0
 
 async def cleanup_downloads_when_idle():
-    global _last_activity_time
     while True:
-        try:
-            await asyncio.sleep(300)
-            if len(active_downloads) > 0: _last_activity_time = time.time()
-            elif os.path.exists("downloads"):
-                items = os.listdir("downloads")
-                for item in items:
-                    item_path = os.path.join("downloads", item)
-                    try:
-                        if os.path.isdir(item_path): shutil.rmtree(item_path, ignore_errors=True)
-                        else: os.remove(item_path)
-                    except: pass
-        except: pass
+        await asyncio.sleep(300)
+        await _await_background_thread(cleanup_downloads_once, kind="cleanup", name="idle-download-cleanup")
 
 async def smart_restart_monitor():
     global _last_activity_time, _restart_cooldown
@@ -3987,17 +4802,34 @@ async def smart_restart_monitor():
             time_since_last_activity = time.time() - _last_activity_time if _last_activity_time else float('inf')
             time_since_last_restart = time.time() - _restart_cooldown
             
-            if len(active_downloads) == 0 and time_since_last_activity > 600: should_restart = True
-            elif len(active_downloads) == 0 and memory_mb > 150: should_restart = True
-            elif len(active_downloads) == 0 and memory_percent > 85: should_restart = True
+            if not _has_active_download_work() and time_since_last_activity > 600: should_restart = True
+            elif not _has_active_download_work() and memory_mb > 150: should_restart = True
+            elif not _has_active_download_work() and memory_percent > 85: should_restart = True
             if should_restart and time_since_last_restart < 1800: should_restart = False
             
             if should_restart:
-                try: await dp.stop_polling()
-                except: pass
-                await asyncio.sleep(2)
-                os._exit(0)
-        except: await asyncio.sleep(60)
+                if await _request_coordinated_restart():
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await asyncio.sleep(60)
+
+async def _request_coordinated_restart():
+    global _accepting_work
+    if _has_active_download_work():
+        return False
+    _accepting_work = False
+    try:
+        await dp.stop_polling()
+    except Exception:
+        pass
+    return True
+
+async def _on_dispatcher_shutdown(**_kwargs):
+    await graceful_shutdown()
+
+dp.shutdown.register(_on_dispatcher_shutdown)
 
 async def main():
     set_main_loop(asyncio.get_event_loop())
@@ -4006,26 +4838,27 @@ async def main():
     _last_activity_time = time.time()
     _restart_cooldown = time.time()
     
-    try: await asyncio.to_thread(_cleanup_stale_api_dirs)
-    except: pass
+    try: await _await_background_thread(_cleanup_stale_api_dirs, kind="cleanup", name="stale-api-cleanup")
+    except Exception: pass
     
     async def delayed_background_tasks():
         await asyncio.sleep(300)
-        asyncio.create_task(cleanup_expired_files_periodically())
-        asyncio.create_task(cleanup_downloads_when_idle())
-        asyncio.create_task(smart_restart_monitor())
-        try: await asyncio.to_thread(get_db().cleanup_expired_files)
-        except: pass
+        _spawn_background_task(cleanup_expired_files_periodically(), kind="service", name="expired-file-cleanup-service")
+        _spawn_background_task(cleanup_downloads_when_idle(), kind="service", name="idle-cleanup-service")
+        _spawn_background_task(smart_restart_monitor(), kind="service", name="smart-restart-service")
+        _spawn_background_task(_cleanup_periodically(), kind="service", name="api-cleanup-service")
+        try: await _await_background_thread(get_db().cleanup_expired_files, kind="cleanup", name="startup-expiry-cleanup")
+        except Exception: pass
     
-    asyncio.create_task(delayed_background_tasks())
+    _spawn_background_task(delayed_background_tasks(), kind="service", name="delayed-background-services")
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await graceful_shutdown()
 
 def run_flask_api():
     time.sleep(2)
-    try:
-        threading.Thread(target=_run_api_cleanup_loop, daemon=True).start()
-    except: pass
     try:
         try:
             from waitress import serve
@@ -4040,4 +4873,4 @@ if __name__ == "__main__":
         threading.Thread(target=run_flask_api, daemon=True).start()
     try: asyncio.run(main())
     except KeyboardInterrupt: pass
-    except Exception as e: logger.error(f"Bot crashed: {e}", exc_info=True)
+    except Exception as e: logger.error(f"Bot crashed ({type(e).__name__})")

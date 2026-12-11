@@ -49,10 +49,10 @@ HTTP_TIMEOUT = int(os.environ.get("DOWNLOAD_HTTP_TIMEOUT", "280"))
 
 SUPPORTED_FORMATS = ("original", "mp3", "voice", "note")
 SUPPORTED_PLATFORMS = (
-    "Instagram (посты, Reels, Stories, IGTV)",
-    "TikTok (видео и фотосеты)",
-    "YouTube (видео, Shorts, аудио-дорожка)",
-    "SoundCloud (треки)",
+    "Instagram (پست‌ها، ریلزها، استوری‌ها و IGTV)",
+    "TikTok (ویدیو و مجموعه‌عکس)",
+    "YouTube (ویدیو، Shorts و صدا)",
+    "SoundCloud (قطعه‌های صوتی)",
 )
 
 mcp = FastMCP(
@@ -96,52 +96,52 @@ def _raise_api_error(resp, data):
     raise ValueError(data.get("error") or f"HTTP {resp.status_code} ({resp.reason})")
 
 
-@mcp.tool(description="Проверить доступность сервиса скачивания и его статус.")
+@mcp.tool(description="وضعیت و در دسترس بودن سرویس دانلود را بررسی می‌کند.")
 def get_status() -> dict:
     try:
         resp = requests.get(API_BASE + "/health", timeout=10)
     except Exception as e:
-        raise ValueError(f"Сервис недоступен: {e}") from None
+        raise ValueError(f"سرویس در دسترس نیست: {e}") from None
     return {"success": True, "http_status": resp.status_code, "data": _http_json(resp)}
 
 
-@mcp.tool(description="Какие площадки и форматы выгрузки поддерживает сервис скачивания.")
+@mcp.tool(description="پلتفرم‌ها و قالب‌های پشتیبانی‌شدهٔ سرویس دانلود را نمایش می‌دهد.")
 def supported_platforms() -> dict:
     return {
         "success": True,
         "platforms": list(SUPPORTED_PLATFORMS),
         "formats": list(SUPPORTED_FORMATS),
         "formats_help": {
-            "original": "исходный файл без конвертации",
-            "mp3": "аудио в MP3",
-            "voice": "голосовое сообщение (ogg/opus)",
-            "note": "видеокружок (mp4)",
+            "original": "فایل اصلی بدون تبدیل",
+            "mp3": "تبدیل صدا به MP3",
+            "voice": "پیام صوتی (ogg/opus)",
+            "note": "ویدیوی گرد (mp4)",
         },
     }
 
 
 @mcp.tool(
     description=(
-        "Скачать контент по ссылке. Поддерживаются Instagram, TikTok, YouTube, SoundCloud. "
-        "Вернёт список файлов с прямыми ссылками для загрузки."
+        "محتوا را از طریق پیوند دانلود می‌کند. Instagram، TikTok، YouTube و SoundCloud پشتیبانی می‌شوند. "
+        "فهرست فایل‌ها را همراه با پیوند مستقیم دانلود برمی‌گرداند."
     )
 )
 def download_content(url: str, format: str = "original") -> dict:
     url = (url or "").strip()
     if not url:
-        raise ValueError("Укажите ссылку (url). Пример: https://www.instagram.com/reel/...")
+        raise ValueError("لطفاً پیوند را وارد کنید (url). نمونه: https://www.instagram.com/reel/...")
     if format not in SUPPORTED_FORMATS:
         raise ValueError(
-            f"Формат '{format}' не поддерживается. Доступно: {', '.join(SUPPORTED_FORMATS)}"
+            f"قالب «{format}» پشتیبانی نمی‌شود. قالب‌های در دسترس: {', '.join(SUPPORTED_FORMATS)}"
         )
     try:
         resp = _api_json("/api/download", {"url": url, "format": format})
     except requests.exceptions.Timeout:
         raise ValueError(
-            "Сервис скачивания не ответил вовремя (таймаут). Возможно, контент слишком большой — попробуйте ещё раз или другой формат."
+            "پاسخ سرویس دانلود به‌موقع نرسید. شاید محتوا بیش از حد بزرگ است؛ دوباره تلاش کنید یا قالب دیگری را انتخاب کنید."
         ) from None
     except Exception as e:
-        raise ValueError(f"Не удалось связаться с сервисом скачивания: {e}") from None
+        raise ValueError(f"ارتباط با سرویس دانلود برقرار نشد: {e}") from None
     data = _http_json(resp)
     if resp.status_code >= 400 or not data.get("success"):
         _raise_api_error(resp, data)
@@ -153,25 +153,26 @@ def download_content(url: str, format: str = "original") -> dict:
         "success": True,
         "task_id": data.get("task_id"),
         "files": files,
-        "hint": "Поле files[].url — прямая ссылка на файл, её можно отдать пользователю или скачать.",
+        "hint": "فیلد files[].url پیوند مستقیم فایل است؛ می‌توانید آن را به کاربر بدهید یا فایل را دانلود کنید.",
     }
 
 
 @mcp.tool(
     description=(
-        "Распознать речь из аудио или видео в текст. Передайте url (прямая ссылка на медиа) "
-        "или file_path (путь к локальному файлу)."
+        "گفتار را از فایل صوتی یا ویدیویی پیاده‌سازی می‌کند. file_path فایل محلی را وارد کنید."
     )
 )
 def transcribe_media(url: str = "", file_path: str = "") -> dict:
     url = (url or "").strip()
     file_path = (file_path or "").strip()
+    if url:
+        raise ValueError("پیاده‌سازی گفتار از طریق پیوند غیرفعال است؛ file_path فایل محلی را وارد کنید.")
     if not url and not file_path:
-        raise ValueError("Передайте url (ссылку на медиа) или file_path (локальный файл).")
+        raise ValueError("لطفاً file_path فایل محلی را وارد کنید.")
     try:
         if file_path:
             if not os.path.exists(file_path):
-                raise ValueError(f"Файл не найден: {file_path}")
+                raise ValueError(f"فایل پیدا نشد: {file_path}")
             mime, _ = mimetypes.guess_type(file_path)
             name = os.path.basename(file_path)
             with open(file_path, "rb") as f:
@@ -181,28 +182,28 @@ def transcribe_media(url: str = "", file_path: str = "") -> dict:
         else:
             resp = _api_json("/api/transcribe", {"url": url})
     except requests.exceptions.Timeout:
-        raise ValueError("Сервис не ответил вовремя (таймаут) — возможно, медиа длинное.") from None
+        raise ValueError("پاسخ سرویس به‌موقع نرسید؛ شاید فایل رسانه‌ای طولانی است.") from None
     except ValueError:
         raise
     except Exception as e:
-        raise ValueError(f"Не удалось связаться с сервисом: {e}") from None
+        raise ValueError(f"ارتباط با سرویس برقرار نشد: {e}") from None
     data = _http_json(resp)
     if resp.status_code >= 400 or not data.get("success"):
         _raise_api_error(resp, data)
     return {"success": True, "text": data.get("text", "")}
 
 
-@mcp.tool(description="Сделать ИИ-саммари текста. Вернёт краткое содержание на русском языке.")
+@mcp.tool(description="از متن، خلاصه‌ای کوتاه به زبان فارسی تهیه می‌کند.")
 def summarize_text(text: str) -> dict:
     text = (text or "").strip()
     if not text:
-        raise ValueError("Передайте текст (text).")
+        raise ValueError("لطفاً متن را وارد کنید (text).")
     try:
         resp = _api_json("/api/summarize", {"text": text})
     except requests.exceptions.Timeout:
-        raise ValueError("API не ответил вовремя при создании саммари.") from None
+        raise ValueError("هنگام تهیهٔ خلاصه، پاسخ API به‌موقع نرسید.") from None
     except Exception as e:
-        raise ValueError(f"Не удалось связаться с API: {e}") from None
+        raise ValueError(f"ارتباط با API برقرار نشد: {e}") from None
     data = _http_json(resp)
     if resp.status_code >= 400 or not data.get("success"):
         _raise_api_error(resp, data)
@@ -211,37 +212,37 @@ def summarize_text(text: str) -> dict:
 
 @mcp.tool(
     description=(
-        "Привести текст в порядок: убрать артефакты распознавания речи, расставить "
-        "пунктуацию и заглавные буквы. Вернёт исправленный текст."
+        "متن را پاک‌سازی می‌کند: خطاهای تشخیص گفتار را برطرف و نشانه‌گذاری را اصلاح می‌کند. "
+        "متن ویرایش‌شده را برمی‌گرداند."
     )
 )
 def clean_text(text: str) -> dict:
     text = (text or "").strip()
     if not text:
-        raise ValueError("Передайте текст (text).")
+        raise ValueError("لطفاً متن را وارد کنید (text).")
     try:
         resp = _api_json("/api/clean", {"text": text})
     except requests.exceptions.Timeout:
-        raise ValueError("API не ответил вовремя при очистке текста.") from None
+        raise ValueError("هنگام پاک‌سازی متن، پاسخ API به‌موقع نرسید.") from None
     except Exception as e:
-        raise ValueError(f"Не удалось связаться с API: {e}") from None
+        raise ValueError(f"ارتباط با API برقرار نشد: {e}") from None
     data = _http_json(resp)
     if resp.status_code >= 400 or not data.get("success"):
         _raise_api_error(resp, data)
     return {"success": True, "text": data.get("text", "")}
 
 
-@mcp.tool(description="Создать QR-код из текста или ссылки. Возвращает изображение PNG.")
+@mcp.tool(description="از متن یا پیوند کد QR می‌سازد و تصویر PNG را برمی‌گرداند.")
 def generate_qr(text: str) -> Image:
     text = (text or "").strip()
     if not text:
-        raise ValueError("Укажите текст или ссылку для QR-кода.")
+        raise ValueError("لطفاً متن یا پیوند کد QR را وارد کنید.")
     try:
         resp = _api_json("/api/qr", {"text": text})
     except requests.exceptions.Timeout:
-        raise ValueError("Таймаут при создании QR-кода.") from None
+        raise ValueError("هنگام ساخت کد QR مهلت پاسخ به پایان رسید.") from None
     except Exception as e:
-        raise ValueError(f"Не удалось связаться с сервисом: {e}") from None
+        raise ValueError(f"ارتباط با سرویس برقرار نشد: {e}") from None
     if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image/"):
         data = _http_json(resp)
         _raise_api_error(resp, data)
@@ -250,19 +251,20 @@ def generate_qr(text: str) -> Image:
 
 @mcp.tool(
     description=(
-        "Распознать QR-код с картинки. Передайте file_path (путь к локальному файлу-картинке) "
-        "или url (ссылку на картинку с QR-кодом)."
+        "کد QR را از تصویر می‌خواند. file_path تصویر محلی را وارد کنید."
     )
 )
 def decode_qr(file_path: str = "", url: str = "") -> dict:
     file_path = (file_path or "").strip()
     url = (url or "").strip()
+    if url:
+        raise ValueError("خواندن کد QR از طریق پیوند غیرفعال است؛ file_path تصویر محلی را وارد کنید.")
     if not file_path and not url:
-        raise ValueError("Передайте file_path или url картинки с QR-кодом.")
+        raise ValueError("لطفاً file_path تصویر دارای کد QR را وارد کنید.")
     try:
         if file_path:
             if not os.path.exists(file_path):
-                raise ValueError(f"Файл не найден: {file_path}")
+                raise ValueError(f"فایل پیدا نشد: {file_path}")
             mime, _ = mimetypes.guess_type(file_path)
             name = os.path.basename(file_path)
             with open(file_path, "rb") as f:
@@ -278,11 +280,11 @@ def decode_qr(file_path: str = "", url: str = "") -> dict:
                 {"file": ("qr.png", io.BytesIO(r.content), "image/png")},
             )
     except requests.exceptions.Timeout:
-        raise ValueError("Таймаут при распознавании QR-кода.") from None
+        raise ValueError("هنگام خواندن کد QR مهلت پاسخ به پایان رسید.") from None
     except ValueError:
         raise
     except Exception as e:
-        raise ValueError(f"Не удалось получить картинку или связаться с сервисом: {e}") from None
+        raise ValueError(f"دریافت تصویر یا ارتباط با سرویس انجام نشد: {e}") from None
     data = _http_json(resp)
     if resp.status_code >= 400 or not data.get("success"):
         _raise_api_error(resp, data)

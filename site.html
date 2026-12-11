@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dreamDownloader — скачать видео, конвертировать, расшифровка</title>
+<title>dreamDownloader — دانلود، تبدیل و پیاده‌سازی گفتار</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⬇️</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
     --ok:#2e7d32; --err:#c62828;
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{background:var(--canvas);color:var(--graphite);font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:100%}
+  html,body{background:var(--canvas);color:var(--graphite);font-family:Tahoma,Arial,system-ui,sans-serif;min-height:100%;direction:rtl;text-align:right}
   .wrap{max-width:1200px;margin:0 auto;padding:0 24px 64px}
 
   /* Header — flat bar, hairline bottom border */
@@ -49,6 +49,7 @@
   input:focus,select:focus,textarea:focus{background:#fff;box-shadow:inset 0 0 0 1px var(--indigo)}
   textarea{min-height:140px;resize:vertical;line-height:1.5}
   .grow{flex:1;min-width:220px}
+  input[type=url]{direction:ltr;text-align:left}
   select{width:auto}
   .btn{background:var(--indigo);border:none;color:#fff;padding:15px 32px;border-radius:50px;font-weight:600;font-size:15px;cursor:pointer;transition:background .15s;white-space:nowrap}
   .btn:hover{background:#4639c4}
@@ -88,39 +89,39 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="logo"><b>dreamDownloader</b><small>скачивание · конвертация · расшифровка</small></div>
-    <a class="btn-tg" href="https://t.me/dreamdownload_bot" target="_blank" rel="noopener">Открыть в Telegram</a>
+    <div class="logo"><b>dreamDownloader</b><small>دانلود · تبدیل · پیاده‌سازی گفتار</small></div>
+    <a class="btn-tg" href="https://t.me/dreamdownload_bot" target="_blank" rel="noopener">باز کردن در تلگرام</a>
   </header>
 
   <div class="hero">
-    <h1>Скачивай и конвертируй <b>видео, музыку и голосовые</b> прямо в браузере</h1>
-    <p class="sub">Поддержка YouTube, TikTok, Instagram и SoundCloud. Расшифровка голосовых и видео в текст, краткие саммари и «приведение текста в порядок» — всё работает и в боте, и здесь.</p>
+    <h1>ویدیو، موسیقی و پیام‌های صوتی را مستقیم در مرورگر دانلود و تبدیل کن</h1>
+    <p class="sub">از YouTube، TikTok، Instagram و SoundCloud پشتیبانی می‌شود. پیام‌های صوتی و ویدیو را به متن تبدیل کن، خلاصه بساز یا متن را پاک‌سازی کن؛ این امکانات هم در ربات و هم در اینجا در دسترس‌اند.</p>
     <div class="badges">
-      <span class="badge">YouTube</span><span class="badge">TikTok</span><span class="badge">Instagram</span><span class="badge">SoundCloud</span><span class="badge">Голос в текст</span><span class="badge">ИИ-саммари</span>
+      <span class="badge">YouTube</span><span class="badge">TikTok</span><span class="badge">Instagram</span><span class="badge">SoundCloud</span><span class="badge">تبدیل گفتار به متن</span><span class="badge">خلاصهٔ هوشمند</span>
     </div>
   </div>
 
   <div class="tabs">
-    <div class="tab active" data-tab="download">Скачать</div>
-    <div class="tab" data-tab="transcribe">Расшифровать</div>
-    <div class="tab" data-tab="summary">Саммари</div>
-    <div class="tab" data-tab="clean">В порядок</div>
-    <div class="tab" data-tab="qr">QR-код</div>
+    <div class="tab active" data-tab="download">دانلود</div>
+    <div class="tab" data-tab="transcribe">پیاده‌سازی گفتار</div>
+    <div class="tab" data-tab="summary">خلاصه‌سازی</div>
+    <div class="tab" data-tab="clean">پاک‌سازی متن</div>
+    <div class="tab" data-tab="qr">کد QR</div>
   </div>
 
-  <!-- Скачать -->
+  <!-- دانلود -->
   <div class="panel" id="tab-download">
     <div class="card">
-      <div class="label">Ссылка на видео / аудио</div>
+      <div class="label">پیوند ویدیو یا صدا<//div>
       <div class="row">
-        <input type="url" class="grow" id="dl-url" placeholder="https://youtube.com/watch?v=... или TikTok / Instagram / SoundCloud" autocomplete="off">
+        <input type="url" class="grow" id="dl-url" placeholder="https://youtube.com/watch?v=... یا TikTok / Instagram / SoundCloud" autocomplete="off">
         <select id="dl-format" style="width:auto">
-          <option value="original">Оригинал</option>
+          <option value="original">نسخهٔ اصلی</option>
           <option value="mp3">MP3</option>
-          <option value="note">Видеокружок</option>
-          <option value="voice">Голосовое</option>
+          <option value="note">ویدیوی گرد</option>
+          <option value="voice">پیام صوتی</option>
         </select>
-        <button class="btn" id="dl-go">Скачать</button>
+        <button class="btn" id="dl-go">دانلود</button>
       </div>
       <div class="msg" id="dl-msg"></div>
       <div class="out" id="dl-out"></div>
@@ -131,19 +132,19 @@
   <div class="panel hidden" id="tab-transcribe">
     <div class="card">
       <div class="filetabs">
-        <button class="ftab active" data-src="file">Загрузить файл</button>
-        <button class="ftab" data-src="url">По ссылке</button>
+        <button class="ftab active" data-src="file">بارگذاری فایل</button>
+        <button class="ftab" data-src="url">از طریق پیوند</button>
       </div>
       <div id="tr-file-src">
-        <div class="label">Аудио или видео файл (голосовое, видеокружок, mp3, mp4...)</div>
+        <div class="label">فایل صوتی یا ویدیویی (پیام صوتی، ویدیوی گرد، MP3، MP4 و ...)<//div>
         <input type="file" id="tr-file" accept="audio/*,video/*">
       </div>
       <div id="tr-url-src" class="hidden">
-        <div class="label">Ссылка на видео / аудио</div>
+        <div class="label">پیوند ویدیو یا صدا<//div>
         <input type="url" id="tr-url" placeholder="https://..." autocomplete="off">
       </div>
       <div class="row" style="margin-top:18px">
-        <button class="btn" id="tr-go">Расшифровать в текст</button>
+        <button class="btn" id="tr-go">تبدیل گفتار به متن</button>
       </div>
       <div class="msg" id="tr-msg"></div>
       <div class="out" id="tr-out"></div>
@@ -153,10 +154,10 @@
   <!-- Саммари -->
   <div class="panel hidden" id="tab-summary">
     <div class="card">
-      <div class="label">Текст (например, расшифровка голосового)</div>
-      <textarea id="sum-text" placeholder="Вставьте сюда текст..."></textarea>
+      <div class="label">متن (برای نمونه، متن پیاده‌سازی‌شدهٔ پیام صوتی)</div>
+      <textarea id="sum-text" placeholder="متن را اینجا وارد کنید..."></textarea>
       <div class="row" style="margin-top:18px">
-        <button class="btn" id="sum-go">Создать саммари</button>
+        <button class="btn" id="sum-go">تهیهٔ خلاصه</button>
       </div>
       <div class="msg" id="sum-msg"></div>
       <div class="out" id="sum-out"></div>
@@ -166,10 +167,10 @@
   <!-- Привести в порядок -->
   <div class="panel hidden" id="tab-clean">
     <div class="card">
-      <div class="label">Текст с артефактами распознавания</div>
-      <textarea id="clean-text" placeholder="Вставьте «грязную» расшифровку..."></textarea>
+      <div class="label">متنی که خطاها یا نشانه‌های اضافی در آن است<//div>
+      <textarea id="clean-text" placeholder="متن نیازمند پاک‌سازی را وارد کنید..."></textarea>
       <div class="row" style="margin-top:18px">
-        <button class="btn" id="clean-go">Привести в порядок</button>
+        <button class="btn" id="clean-go">پاک‌سازی متن</button>
       </div>
       <div class="msg" id="clean-msg"></div>
       <div class="out" id="clean-out"></div>
@@ -180,21 +181,21 @@
   <div class="panel hidden" id="tab-qr">
     <div class="card">
       <div class="filetabs">
-        <button class="ftab active" data-qrmode="make">Создать QR</button>
-        <button class="ftab" data-qrmode="decode">Распознать QR</button>
+        <button class="ftab active" data-qrmode="make">ساخت کد QR</button>
+        <button class="ftab" data-qrmode="decode">خواندن کد QR</button>
       </div>
       <div id="qr-make-src">
-        <div class="label">Текст или ссылка для QR-кода</div>
+        <div class="label">متن یا پیوند برای کد QR<//div>
         <input type="text" id="qr-text" placeholder="https://example.com" autocomplete="off">
         <div class="row" style="margin-top:18px">
-          <button class="btn" id="qr-go">Создать</button>
+          <button class="btn" id="qr-go">ساختن</button>
         </div>
       </div>
       <div id="qr-decode-src" class="hidden">
-        <div class="label">Изображение с QR-кодом</div>
+        <div class="label">تصویر دارای کد QR<//div>
         <input type="file" id="qr-file" accept="image/*">
         <div class="row" style="margin-top:18px">
-          <button class="btn" id="qr-dec-go">Распознать</button>
+          <button class="btn" id="qr-dec-go">شناسایی</button>
         </div>
       </div>
       <div class="msg" id="qr-msg"></div>
@@ -204,7 +205,7 @@
 
   <footer>
     <span>dreamDownloader</span>
-    <span><a href="https://t.me/dreamdownload_bot" target="_blank" rel="noopener">@dreamdownload_bot</a> · скачивай контент только с разрешения правообладателя</span>
+    <span><a href="https://t.me/dreamdownload_bot" target="_blank" rel="noopener">@dreamdownload_bot</a> · محتوا را فقط با اجازهٔ صاحب اثر دانلود کنید</span>
   </footer>
 </div>
 
@@ -244,7 +245,7 @@ async function api(url, opts) {
 
 function busy(btn, on) {
   if (!btn) return;
-  if (on) { btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = '<span class="spin"></span>Работаю...'; }
+  if (on) { btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = '<span class="spin"></span>در حال انجام...'; }
   else { btn.disabled = false; btn.innerHTML = btn.dataset.html || btn.innerHTML; }
 }
 
@@ -254,15 +255,15 @@ function showOut(id, html) {
 function sizeLabel(bytes) {
   if (!bytes && bytes !== 0) return '';
   const mb = bytes / (1024*1024);
-  if (mb >= 1) return mb.toFixed(2) + ' МБ';
-  return Math.round(bytes/1024) + ' КБ';
+  if (mb >= 1) return mb.toFixed(2) + ' مگابایت';
+  return Math.round(bytes/1024) + ' کیلوبایت';
 }
 const TYPE_EMOJI = { video:'🎬', audio:'🎵', photo:'🖼️' };
 
 // ---- Скачать ----
 $('#dl-go').addEventListener('click', async () => {
   const url = $('#dl-url').value.trim();
-  if (!url) return msg('#dl-msg', 'Вставьте ссылку', 'err');
+  if (!url) return msg('#dl-msg', 'پیوند را وارد کنید', 'err');
   const btn = $('#dl-go'); busy(btn, true);
   msg('#dl-msg', '');
   $('#dl-out').classList.remove('show');
@@ -271,13 +272,13 @@ $('#dl-go').addEventListener('click', async () => {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ url, format: $('#dl-format').value })
     });
-    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'Ошибка скачивания');
+    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'دانلود انجام نشد');
     const files = res.json.files || [];
-    if (!files.length) throw new Error('Файлы не найдены');
+    if (!files.length) throw new Error('فایلی پیدا نشد');
     const html = files.map(f =>
-      `<div class="file"><div><div class="fname">${TYPE_EMOJI[f.type]||''} ${escapeHtml(f.name)}</div><div class="fmeta">${sizeLabel(f.size)} · ${f.type}</div></div><a class="dl" href="${f.url}" download>Скачать</a></div>`
+      `<div class="file"><div><div class="fname">${TYPE_EMOJI[f.type]||''} ${escapeHtml(f.name)}</div><div class="fmeta">${sizeLabel(f.size)} · ${f.type}</div></div><a class="dl" href="${f.url}" download>دانلود</a></div>`
     ).join('');
-    showOut('#dl-out', '<b class="ok">Готово!</b>' + html);
+    showOut('#dl-out', '<b class="ok">انجام شد!</b>' + html);
     msg('#dl-msg', '', 'ok');
   } catch (e) { msg('#dl-msg', '❌ ' + e.message, 'err'); }
   finally { busy(btn, false); }
@@ -299,10 +300,10 @@ $('#tr-go').addEventListener('click', async () => {
     } else if (url) {
       res = await api('/api/transcribe', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ url }) });
     } else {
-      throw new Error('Прикрепите файл или вставьте ссылку');
+      throw new Error('فایل را پیوست کنید یا پیوند را وارد کنید');
     }
-    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'Не удалось распознать');
-    showOut('#tr-out', '<b class="ok">Расшифровка:</b>\n\n' + escapeHtml(res.json.text));
+    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'شناسایی انجام نشد');
+    showOut('#tr-out', '<b class="ok">متن پیاده‌سازی‌شده:</b>\n\n' + escapeHtml(res.json.text));
     msg('#tr-msg', '', 'ok');
   } catch (e) { msg('#tr-msg', '❌ ' + e.message, 'err'); }
   finally { busy(btn, false); }
@@ -311,13 +312,13 @@ $('#tr-go').addEventListener('click', async () => {
 // ---- Саммари ----
 $('#sum-go').addEventListener('click', async () => {
   const text = $('#sum-text').value.trim();
-  if (!text) return msg('#sum-msg', 'Вставьте текст', 'err');
+  if (!text) return msg('#sum-msg', 'متن را وارد کنید', 'err');
   const btn = $('#sum-go'); busy(btn, true);
   msg('#sum-msg', ''); $('#sum-out').classList.remove('show');
   try {
     const res = await api('/api/summarize', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ text }) });
-    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'Ошибка');
-    showOut('#sum-out', '<b class="ok">Саммари:</b>\n\n' + escapeHtml(res.json.summary));
+    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'درخواست انجام نشد');
+    showOut('#sum-out', '<b class="ok">خلاصه:</b>\n\n' + escapeHtml(res.json.summary));
   } catch (e) { msg('#sum-msg', '❌ ' + e.message, 'err'); }
   finally { busy(btn, false); }
 });
@@ -325,13 +326,13 @@ $('#sum-go').addEventListener('click', async () => {
 // ---- В порядок ----
 $('#clean-go').addEventListener('click', async () => {
   const text = $('#clean-text').value.trim();
-  if (!text) return msg('#clean-msg', 'Вставьте текст', 'err');
+  if (!text) return msg('#clean-msg', 'متن را وارد کنید', 'err');
   const btn = $('#clean-go'); busy(btn, true);
   msg('#clean-msg', ''); $('#clean-out').classList.remove('show');
   try {
     const res = await api('/api/clean', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ text }) });
-    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'Ошибка');
-    showOut('#clean-out', '<b class="ok">Текст приведён в порядок:</b>\n\n' + escapeHtml(res.json.text));
+    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'درخواست انجام نشد');
+    showOut('#clean-out', '<b class="ok">متن پاک‌سازی شد:</b>\n\n' + escapeHtml(res.json.text));
   } catch (e) { msg('#clean-msg', '❌ ' + e.message, 'err'); }
   finally { busy(btn, false); }
 });
@@ -339,12 +340,12 @@ $('#clean-go').addEventListener('click', async () => {
 // ---- QR ----
 $('#qr-go').addEventListener('click', async () => {
   const text = $('#qr-text').value.trim();
-  if (!text) return msg('#qr-msg', 'Введите текст', 'err');
+  if (!text) return msg('#qr-msg', 'متن را وارد کنید', 'err');
   const btn = $('#qr-go'); busy(btn, true);
   msg('#qr-msg', ''); $('#qr-result').classList.remove('show');
   try {
     const res = await api('/api/qr', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ text }) });
-    if (res.status !== 200) throw new Error('Ошибка создания QR');
+    if (res.status !== 200) throw new Error('ساخت کد QR انجام نشد');
     const url = URL.createObjectURL(res.blob);
     $('#qr-result').innerHTML = '<img class="img-result" src="' + url + '" alt="QR">';
     $('#qr-result').classList.add('show');
@@ -354,14 +355,14 @@ $('#qr-go').addEventListener('click', async () => {
 
 $('#qr-dec-go').addEventListener('click', async () => {
   const file = $('#qr-file').files[0];
-  if (!file) return msg('#qr-msg', 'Выберите изображение', 'err');
+  if (!file) return msg('#qr-msg', 'تصویر را انتخاب کنید', 'err');
   const btn = $('#qr-dec-go'); busy(btn, true);
   msg('#qr-msg', ''); $('#qr-result').classList.remove('show');
   try {
     const fd = new FormData(); fd.append('file', file);
     const res = await api('/api/qr/decode', { method:'POST', body: fd });
-    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'QR не распознан');
-    $('#qr-result').innerHTML = '<b class="ok">QR распознан:</b>\n\n' + escapeHtml(res.json.text);
+    if (res.status !== 200 || !res.json.success) throw new Error((res.json && res.json.error) || 'کد QR شناسایی نشد');
+    $('#qr-result').innerHTML = '<b class="ok">متن کد QR:</b>\n\n' + escapeHtml(res.json.text);
     $('#qr-result').classList.add('show');
   } catch (e) { msg('#qr-msg', '❌ ' + e.message, 'err'); }
   finally { busy(btn, false); }

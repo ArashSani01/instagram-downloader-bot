@@ -1,11 +1,16 @@
+# Core bot, web API, and Instagram downloading dependencies.
+# Versions are left at audited lower bounds; Python 3.13 compatibility has not
+# been verified in this environment, so no unverified upper pins are asserted.
 aiogram>=3.0.0
-yt-dlp>=2024.01.01
-pytubefix>=10.3.5
+aiohttp-socks>=0.10.1,<1.12.0
 aiohttp
+Flask
+flask-cors
 gallery-dl
-SpeechRecognition
-pydub
-psutil
-
-
+python-dotenv
+requests[socks]
 waitress
+yt-dlp>=2024.01.01
+psutil
+pydub
+SpeechRecognition

@@ -1,0 +1,1 @@
+"""Database components (foundation placeholder)."""

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Админка · Downloader</title>
+<title>پنل مدیریت · dreamDownloader</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -22,7 +22,9 @@
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{
-    font-family:'Inter',system-ui,-apple-system,sans-serif;
+    font-family:Tahoma,Arial,system-ui,sans-serif;
+    direction:rtl;
+    text-align:right;
     background:var(--bone);
     color:var(--charcoal);
     font-size:14px;
@@ -219,6 +221,7 @@
   .set-title{font-size:15px;font-weight:600;margin-bottom:4px}
   .set-desc{font-size:13px;color:#6b6b6b;max-width:560px;line-height:1.5}
   .set-meta{font-size:12px;color:#8a837f;margin-top:10px;font-family:'SF Mono',Consolas,monospace;word-break:break-all}
+  .mono{direction:ltr;text-align:left;unicode-bidi:plaintext}
   .switch{position:relative;display:inline-block;width:48px;height:28px;flex-shrink:0}
   .switch input{opacity:0;width:0;height:0}
   .switch .slider{position:absolute;cursor:pointer;inset:0;background:#d9d4cf;border-radius:50px;transition:.2s}
@@ -229,19 +232,19 @@
 </head>
 <body>
 <div class="topbar">
-  <button class="burger" id="burger" onclick="toggleMenu()" aria-label="Меню"><span></span><span></span><span></span></button>
-  <div class="brand"><b>dreamDownloader</b><span>admin</span></div>
+  <button class="burger" id="burger" onclick="toggleMenu()" aria-label="منو"><span></span><span></span><span></span></button>
+  <div class="brand"><b>dreamDownloader</b><span>مدیریت</span></div>
   <nav class="nav" id="mainNav">
-    <a href="#overview" data-view="overview" class="active">Обзор</a>
-    <a href="#users" data-view="users">Пользователи</a>
-    <a href="#downloads" data-view="downloads">Скачивания</a>
-    <a href="#transcriptions" data-view="transcriptions">Расшифровки</a>
-    <a href="#activity" data-view="activity">Активность</a>
-    <a href="#settings" data-view="settings">Настройки</a>
+    <a href="#overview" data-view="overview" class="active">نمای کلی</a>
+    <a href="#users" data-view="users">کاربران</a>
+    <a href="#downloads" data-view="downloads">دانلودها</a>
+    <a href="#transcriptions" data-view="transcriptions">متن‌های پیاده‌سازی‌شده</a>
+    <a href="#activity" data-view="activity">فعالیت‌ها</a>
+    <a href="#settings" data-view="settings">تنظیمات</a>
     <a href="#api" data-view="api">API</a>
   </nav>
   <div class="topright">
-    <button class="pill pill-dark" onclick="logout()">Выйти</button>
+    <button class="pill pill-dark" onclick="logout()">خروج</button>
   </div>
 </div>
 <div class="nav-overlay" id="navOverlay" onclick="toggleMenu()"></div>
@@ -251,26 +254,26 @@
   <section id="view-overview" class="view active">
     <div class="pagehead">
       <div>
-        <h1>Обзор</h1>
-        <p>Сводные метрики по системе</p>
+        <h1>نمای کلی</h1>
+        <p>آمار کلی سامانه</p>
       </div>
-      <button class="pill pill-outline" onclick="loadStats()">Обновить</button>
+      <button class="pill pill-outline" onclick="loadStats()">به‌روزرسانی</button>
     </div>
     <div class="stats" id="statCards"></div>
 
-    <h2 class="section">За сегодня</h2>
+    <h2 class="section">امروز</h2>
     <div class="stats" id="todayCards"></div>
 
-    <h2 class="section">Типы скачиваний</h2>
+    <h2 class="section">دسته‌بندی دانلودها</h2>
     <div class="card"><div class="bars" id="typeBars"></div></div>
 
-    <h2 class="section">Последние скачивания</h2>
+    <h2 class="section">آخرین دانلودها</h2>
     <div class="card">
       <table class="resp" id="recentTable">
-        <thead><tr><th>Файл</th><th>Тип</th><th>Пользователь</th><th>Когда</th><th></th></tr></thead>
+        <thead><tr><th>فایل</th><th>نوع</th><th>کاربر</th><th>زمان</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
-      <div class="empty" id="recentEmpty" style="display:none">Скачиваний пока нет</div>
+      <div class="empty" id="recentEmpty" style="display:none">هنوز دانلودی ثبت نشده است.</div>
     </div>
   </section>
 
@@ -278,37 +281,37 @@
   <section id="view-users" class="view">
     <div class="pagehead">
       <div>
-        <h1>Пользователи</h1>
-        <p id="usersCount">Все пользователи бота</p>
+        <h1>کاربران</h1>
+        <p id="usersCount">همهٔ کاربران ربات</p>
       </div>
     </div>
     <div class="grid-users" id="usersGrid"></div>
-    <div class="empty" id="usersEmpty" style="display:none">Пользователей пока нет</div>
+    <div class="empty" id="usersEmpty" style="display:none">هنوز کاربری ثبت نشده است.</div>
   </section>
 
   <!-- ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ -->
   <section id="view-profile" class="view">
-    <a class="back" href="#users" onclick="showView('users')">← К списку пользователей</a>
+    <a class="back" href="#users" onclick="showView('users')">← بازگشت به فهرست کاربران</a>
     <div id="profileHead"></div>
 
     <div class="tabs" id="profileTabs">
-      <button class="tab active" onclick="profileTab('dl')">Скачивания</button>
-      <button class="tab" onclick="profileTab('tr')">Расшифровки</button>
+      <button class="tab active" onclick="profileTab('dl')">دانلودها</button>
+      <button class="tab" onclick="profileTab('tr')">متن‌ها</button>
     </div>
 
     <div id="profileDlPanel">
       <div class="card">
         <table class="resp">
-          <thead><tr><th>Файл</th><th>Тип</th><th>Когда</th><th></th></tr></thead>
+          <thead><tr><th>فایل</th><th>نوع</th><th>زمان</th><th></th></tr></thead>
           <tbody id="profileTable"></tbody>
         </table>
-        <div class="empty" id="profileEmpty" style="display:none">У пользователя пока нет скачиваний</div>
+        <div class="empty" id="profileEmpty" style="display:none">این کاربر هنوز دانلودی ندارد.</div>
       </div>
     </div>
 
     <div id="profileTrPanel" style="display:none">
       <div class="tr-list" id="profileTr"></div>
-      <div class="empty" id="profileTrEmpty" style="display:none">Расшифровок нет</div>
+      <div class="empty" id="profileTrEmpty" style="display:none">متنی برای نمایش وجود ندارد.</div>
     </div>
   </section>
 
@@ -316,13 +319,13 @@
   <section id="view-downloads" class="view">
     <div class="pagehead">
       <div>
-        <h1>Скачивания</h1>
-        <p id="dlCount">Все загруженные файлы</p>
+        <h1>دانلودها</h1>
+        <p id="dlCount">همهٔ فایل‌های دریافت‌شده</p>
       </div>
     </div>
     <div class="toolbar">
       <select id="platformFilter" onchange="loadDownloads(0)">
-        <option value="">Все платформы</option>
+        <option value="">همهٔ پلتفرم‌ها</option>
         <option value="instagram.com">Instagram</option>
         <option value="tiktok.com">TikTok</option>
         <option value="youtube.com">YouTube</option>
@@ -331,10 +334,10 @@
     </div>
     <div class="card">
       <table class="resp" id="dlTable">
-        <thead><tr><th>Файл</th><th>Тип</th><th>Пользователь</th><th>Платформа</th><th>Когда</th><th></th></tr></thead>
+        <thead><tr><th>فایل</th><th>نوع</th><th>کاربر</th><th>پلتفرم</th><th>زمان</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
-      <div class="empty" id="dlEmpty" style="display:none">Скачиваний нет</div>
+      <div class="empty" id="dlEmpty" style="display:none">دانلودی ثبت نشده است.</div>
     </div>
     <div class="pager">
       <span class="info" id="dlInfo"></span>
@@ -347,12 +350,12 @@
   <section id="view-transcriptions" class="view">
     <div class="pagehead">
       <div>
-        <h1>Расшифровки</h1>
-        <p id="trCount">Голосовые и текстовые расшифровки</p>
+        <h1>متن‌های پیاده‌سازی‌شده</h1>
+        <p id="trCount">متن‌های پیاده‌سازی‌شدهٔ صوتی و نوشتاری</p>
       </div>
     </div>
     <div class="tr-list" id="trList"></div>
-    <div class="empty" id="trEmpty" style="display:none">Расшифровок пока нет</div>
+    <div class="empty" id="trEmpty" style="display:none">هنوز متنی ثبت نشده است.</div>
     <div class="pager">
       <span class="info" id="trInfo"></span>
       <button class="pill pill-outline" onclick="loadTr(-1)">←</button>
@@ -364,25 +367,25 @@
   <section id="view-activity" class="view">
     <div class="pagehead">
       <div>
-        <h1>Активность</h1>
-        <p id="actCount">Все действия: скачивания, конверсии, саммари, очистка, QR</p>
+        <h1>فعالیت‌ها</h1>
+        <p id="actCount">همهٔ رویدادها: دانلود، تبدیل، خلاصه‌سازی، پاک‌سازی و QR</p>
       </div>
     </div>
     <div class="toolbar">
       <select id="actKindFilter" onchange="loadAct(0)">
-        <option value="">Все типы</option>
-        <option value="download">Скачивания</option>
-        <option value="convert">Конверсии</option>
-        <option value="transcription">Расшифровки</option>
-        <option value="summary">Саммари</option>
-        <option value="clean">Приведение в порядок</option>
-        <option value="qr-make">QR генерация</option>
-        <option value="qr-decode">QR декод</option>
+        <option value="">همهٔ انواع</option>
+        <option value="download">دانلود</option>
+        <option value="convert">تبدیل‌ها</option>
+        <option value="transcription">پیاده‌سازی گفتار</option>
+        <option value="summary">خلاصه‌سازی</option>
+        <option value="clean">پاک‌سازی متن</option>
+        <option value="qr-make">ساخت کد QR</option>
+        <option value="qr-decode">خواندن کد QR</option>
       </select>
-      <button class="pill pill-outline" id="actTodayBtn" onclick="toggleActToday()">За сегодня</button>
+      <button class="pill pill-outline" id="actTodayBtn" onclick="toggleActToday()">امروز</button>
     </div>
     <div class="tr-list" id="actList"></div>
-    <div class="empty" id="actEmpty" style="display:none">Активности пока нет</div>
+    <div class="empty" id="actEmpty" style="display:none">هنوز فعالیتی ثبت نشده است.</div>
     <div class="pager">
       <span class="info" id="actInfo"></span>
       <button class="pill pill-outline" onclick="loadAct(-1)">←</button>
@@ -394,18 +397,18 @@
   <section id="view-settings" class="view">
     <div class="pagehead">
       <div>
-        <h1>Настройки</h1>
-        <p>Конфигурация сервиса</p>
+        <h1>تنظیمات</h1>
+        <p>پیکربندی سرویس</p>
       </div>
-      <button class="pill pill-outline" onclick="loadSettings()">Обновить</button>
+      <button class="pill pill-outline" onclick="loadSettings()">به‌روزرسانی</button>
     </div>
 
-    <h2 class="section">Голос → текст</h2>
+    <h2 class="section">گفتار ← متن</h2>
     <div class="card">
       <div class="set-row">
         <div class="set-info">
-          <div class="set-title">Распознавание через dreamASR</div>
-          <div class="set-desc" id="sttDesc">Загрузка…</div>
+          <div class="set-title">تشخیص گفتار با dreamASR</div>
+          <div class="set-desc" id="sttDesc">در حال بارگذاری…</div>
           <div class="set-meta" id="sttMeta"></div>
         </div>
         <label class="switch">
@@ -421,12 +424,12 @@
     <div class="pagehead">
       <div>
         <h1>API</h1>
-        <p>Прямой доступ ко всем REST-методам сервиса</p>
+        <p>دسترسی مستقیم به همهٔ روش‌های REST سرویس</p>
       </div>
       <button class="pill pill-outline" onclick="apiHealth()">GET /health</button>
     </div>
     <div class="api-out" id="api-health"></div>
-    <h2 class="section">Методы</h2>
+    <h2 class="section">روش‌ها</h2>
     <div id="apiList"></div>
   </section>
 </main>
@@ -452,17 +455,17 @@ let trOffset = 0;
 
 const PLATFORM_LABELS = {
   'instagram.com':'Instagram','tiktok.com':'TikTok','vt.tiktok.com':'TikTok',
-  'youtube.com':'YouTube','youtu.be':'YouTube','soundcloud.com':'SoundCloud','other':'Другое'
+  'youtube.com':'YouTube','youtu.be':'YouTube','soundcloud.com':'SoundCloud','other':'سایر'
 };
-const TYPE_LABELS = {video:'Видео',audio:'Аудио',photo:'Фото',carousel:'Карусель'};
+const TYPE_LABELS = {video:'ویدیو',audio:'صوت',photo:'تصویر',carousel:'آلبوم'};
 const ACT_LABELS = {
-  download:{t:'Скачивание',c:'audio'},
-  convert:{t:'Конверсия',c:'video'},
-  transcription:{t:'Расшифровка',c:'voice'},
-  summary:{t:'Саммари',c:'carousel'},
-  clean:{t:'В порядок',c:'video_note'},
-  'qr-make':{t:'QR генерация',c:'photo'},
-  'qr-decode':{t:'QR декод',c:'photo'}
+  download:{t:'دانلود',c:'audio'},
+  convert:{t:'تبدیل',c:'video'},
+  transcription:{t:'پیاده‌سازی گفتار',c:'voice'},
+  summary:{t:'خلاصه‌سازی',c:'carousel'},
+  clean:{t:'پاک‌سازی متن',c:'video_note'},
+  'qr-make':{t:'ساخت کد QR',c:'photo'},
+  'qr-decode':{t:'خواندن کد QR',c:'photo'}
 };
 
 function esc(s){
@@ -482,7 +485,7 @@ function toast(msg){
 }
 function platformLabel(u){
   u=(u||'').toLowerCase();
-  return PLATFORM_LABELS[u]||'Другое';
+  return PLATFORM_LABELS[u]||'سایر';
 }
 function typeBadge(t){
   return '<span class="badge '+(t||'')+'">'+(TYPE_LABELS[t]||t||'—')+'</span>';
@@ -549,7 +552,7 @@ function thumbCell(d){
   }
   return '<div class="media-sheet">'+
     '<div class="thumb wrap" onclick="openLB(mediaItemsByCache('+d.cache_id+'),0)"><img class="thumb" src="'+url+'" loading="lazy" alt=""></div>'+
-    '<button class="pill pill-outline pill-sm" onclick="openLB(mediaItemsByCache('+d.cache_id+'),0)">Открыть</button>'+
+    '<button class="pill pill-outline pill-sm" onclick="openLB(mediaItemsByCache('+d.cache_id+'),0)">باز کردن</button>'+
     '</div>';
 }
 /* Кэш медиа-инфо по cache_id для кнопок внутри шаблонов */
@@ -563,7 +566,7 @@ async function openCacheMedia(cid){
   let d=mediaCache[cid];
   if(!d){
     const j=await api('/admin/api/downloads/'+cid);
-    if(!j||!j.success) return toast('Не удалось получить файл');
+    if(!j||!j.success) return toast('دریافت فایل انجام نشد');
     d={cache_id:cid,media_type:j.media_type,count:j.count,url:''};
     mediaCache[cid]=d;
   }
@@ -584,18 +587,18 @@ async function loadSettings(){
   const t=document.getElementById('sttToggle');
   t.checked=!!j.enabled;
   document.getElementById('sttDesc').textContent=j.enabled
-    ?'Аудио уходит в локальный сервис dreamASR (роутер auto: Groq Whisper и др.). Библиотека SpeechRecognition не загружается.'
-    :'Работает локальная библиотека SpeechRecognition (Google Web Speech). dreamASR отключён.';
-  document.getElementById('sttMeta').textContent='endpoint: '+j.url+' · model: '+j.model+' · language: '+j.language+' · сейчас: '+j.provider;
+    ?'صدا به سرویس محلی dreamASR فرستاده می‌شود (مسیریاب خودکار: Groq Whisper و سایر مدل‌ها). کتابخانهٔ SpeechRecognition بارگذاری نمی‌شود.'
+    :'کتابخانهٔ محلی SpeechRecognition (Google Web Speech) فعال است و dreamASR غیرفعال است.';
+  document.getElementById('sttMeta').textContent='نشانی: '+j.url+' · مدل: '+j.model+' · زبان: '+j.language+' · سرویس‌دهنده: '+j.provider;
 }
 async function sttSwitch(on){
   try{
     const r=await fetch('/admin/api/stt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});
     if(r.status===401){location.href='/admin/login';return;}
     const j=await r.json().catch(()=>null);
-    if(!j||!j.success) toast('Не удалось сохранить настройку');
-    else toast(on?'Распознавание: dreamASR API':'Распознавание: локальная библиотека');
-  }catch(e){ toast('Ошибка сохранения настройки'); }
+    if(!j||!j.success) toast('ذخیرهٔ تنظیمات انجام نشد');
+    else toast(on?'تشخیص گفتار: API dreamASR':'تشخیص گفتار: کتابخانهٔ محلی');
+  }catch(e){ toast('ذخیرهٔ تنظیمات با خطا روبه‌رو شد'); }
   loadSettings();
 }
 
@@ -648,12 +651,12 @@ async function loadStats(){
   if(!j) return;
   const s=j.stats||{};
   document.getElementById('statCards').innerHTML=[
-    ['users','Пользователей',s.users||0,false],
-    ['total_downloads','Всего скачиваний',s.total_downloads||0,false],
-    ['downloads_today','За сегодня',s.downloads_today||0,false],
-    ['transcriptions','Расшифровок',s.transcriptions||0,true],
-    ['summaries','Саммари',s.summaries||0,true],
-    ['local_files','Локальных файлов',s.local_files||0,true]
+    ['users','کاربران',s.users||0,false],
+    ['total_downloads','مجموع دانلودها',s.total_downloads||0,false],
+    ['downloads_today','امروز',s.downloads_today||0,false],
+    ['transcriptions','متن‌های پیاده‌سازی‌شده',s.transcriptions||0,true],
+    ['summaries','خلاصه‌ها',s.summaries||0,true],
+    ['local_files','فایل‌های محلی',s.local_files||0,true]
   ].map(x=>'<div class="stat'+(x[3]?' sage':'')+'"><div class="k">'+x[2]+'</div><div class="l">'+x[1]+'</div></div>').join('');
 
   const byType=s.by_type||{};
@@ -664,18 +667,18 @@ async function loadStats(){
     return '<div class="bar-row"><span class="lab">'+(TYPE_LABELS[k]||k)+'</span>'+
       '<div class="track"><div class="fill" style="width:'+pct+'%"></div></div>'+
       '<span class="val">'+(byType[k]||0)+'</span></div>';
-  }).join('')||'<div class="empty">Нет данных</div>';
+  }).join('')||'<div class="empty">داده‌ای وجود ندارد.</div>';
 
   // За сегодня: кто и что сделал
   const today=s.today||{};
   const tStat=(id,v,l,cls)=>'<div class="stat'+(cls?' sage':'')+'"><div class="k">'+v+'</div><div class="l">'+l+'</div></div>';
   document.getElementById('todayCards').innerHTML=[
-    tStat('t1',today.download_cache||0,'Скачиваний сегодня'),
-    tStat('t2',(today.transcription_db||0)+(today.transcription||0),'Расшифровок сегодня'),
-    tStat('t3',today.summary||0,'Саммари сегодня'),
-    tStat('t4',today.convert||0,'Конверсий сегодня'),
-    tStat('t5',today.clean||0,'«В порядок» сегодня'),
-    tStat('t6',(today['qr-make']||0)+(today['qr-decode']||0),'QR сегодня')
+    tStat('t1',today.download_cache||0,'دانلود امروز'),
+    tStat('t2',(today.transcription_db||0)+(today.transcription||0),'پیاده‌سازی گفتار امروز'),
+    tStat('t3',today.summary||0,'خلاصه‌سازی امروز'),
+    tStat('t4',today.convert||0,'تبدیل امروز'),
+    tStat('t5',today.clean||0,'پاک‌سازی متن امروز'),
+    tStat('t6',(today['qr-make']||0)+(today['qr-decode']||0),'کدهای QR امروز')
   ].join('');
 
   const tb=document.querySelector('#recentTable tbody');
@@ -683,11 +686,11 @@ async function loadStats(){
     mediaCache[d.cache_id]=d;
     const name=(d.user_name||'').trim()||(d.username?'@'+d.username:'ID '+d.uploader_id);
     return '<tr>'+
-      '<td data-label="Файл" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
-      '<td data-label="Тип">'+typeBadge(d.media_type)+'</td>'+
-      '<td data-label="Пользователь"><a href="#users" onclick="openProfile('+d.uploader_id+')">'+esc(name)+'</a></td>'+
-      '<td data-label="Когда" class="tiny">'+fmtDate(d.created_at)+'</td>'+
-      '<td data-label="Медиа">'+thumbCell(d)+'</td></tr>';
+      '<td data-label="فایل" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
+      '<td data-label="نوع">'+typeBadge(d.media_type)+'</td>'+
+      '<td data-label="کاربر"><a href="#users" onclick="openProfile('+d.uploader_id+')">'+esc(name)+'</a></td>'+
+      '<td data-label="زمان" class="tiny">'+fmtDate(d.created_at)+'</td>'+
+      '<td data-label="رسانه">'+thumbCell(d)+'</td></tr>';
   }).join('');
   document.getElementById('recentEmpty').style.display=(j.recent||[]).length?'none':'block';
 }
@@ -697,15 +700,15 @@ async function loadUsers(){
   const j=await api('/admin/api/users');
   if(!j) return;
   const users=j.users||[];
-  document.getElementById('usersCount').textContent=users.length+' пользователей';
+  document.getElementById('usersCount').textContent=users.length+' کاربر';
   document.getElementById('usersGrid').innerHTML=users.map(u=>{
     const name=(u.first_name||'')+' '+(u.last_name||'');
     return '<div class="user-card" onclick="openProfile('+u.telegram_id+')">'+
       '<div class="row"><img class="avatar-lg" src="/admin/avatar/'+u.telegram_id+'" loading="lazy" alt="">'+
-      '<div><div class="u-name">'+esc(name.trim()||'Пользователь')+'</div>'+
+      '<div><div class="u-name">'+esc(name.trim()||'کاربر')+'</div>'+
       '<div class="u-meta">'+(u.username?'@'+esc(u.username)+' · ':'')+esc(u.telegram_id)+'</div>'+
-      '<div class="u-meta">Регистрация: '+fmtDate(u.registration_date)+'</div></div></div>'+
-      '<div class="u-foot"><span>Скачиваний: <b>'+u.downloads+'</b></span><span>Расшифровок: '+u.transcriptions+'</span></div>'+
+      '<div class="u-meta">تاریخ عضویت: '+fmtDate(u.registration_date)+'</div></div></div>'+
+      '<div class="u-foot"><span>دانلودها: <b>'+u.downloads+'</b></span><span>پیاده‌سازی‌ها: '+u.transcriptions+'</span></div>'+
       '</div>';
   }).join('');
   document.getElementById('usersEmpty').style.display=users.length?'none':'block';
@@ -719,15 +722,15 @@ async function openProfile(id){
   const dlCount=(j.downloads||[]).length;
   document.getElementById('profileHead').innerHTML=
     '<div class="profile"><img class="avatar-lg" src="/admin/avatar/'+u.telegram_id+'" alt="">'+
-    '<div><h1>'+esc(name.trim()||'Пользователь')+'</h1>'+
-    '<div class="sub">'+(u.username?'@'+esc(u.username)+' · ':'')+'ID '+esc(u.telegram_id)+' · язык '+(u.language_code||'—')+'</div>'+
-    '<div class="sub">Регистрация: '+fmtDate(u.registration_date)+' · скачиваний: '+u.downloads+' · расшифровок: '+u.transcriptions+'</div></div></div>';
+    '<div><h1>'+esc(name.trim()||'کاربر')+'</h1>'+
+    '<div class="sub">'+(u.username?'@'+esc(u.username)+' · ':'')+'ID '+esc(u.telegram_id)+' · زبان '+(u.language_code||'—')+'</div>'+
+    '<div class="sub">تاریخ عضویت: '+fmtDate(u.registration_date)+' · دانلودها: '+u.downloads+' · متن‌ها: '+u.transcriptions+'</div></div></div>';
   const tb=document.getElementById('profileTable');
   tb.innerHTML=(j.downloads||[]).map(d=>{
     mediaCache[d.cache_id]=d;
-    return '<tr><td data-label="Файл" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
-    '<td data-label="Тип">'+typeBadge(d.media_type)+'</td><td data-label="Когда" class="tiny">'+fmtDate(d.created_at)+'</td>'+
-    '<td data-label="Медиа">'+thumbCell(d)+'</td></tr>';
+    return '<tr><td data-label="فایل" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
+    '<td data-label="نوع">'+typeBadge(d.media_type)+'</td><td data-label="زمان" class="tiny">'+fmtDate(d.created_at)+'</td>'+
+    '<td data-label="رسانه">'+thumbCell(d)+'</td></tr>';
   }).join('');
   document.getElementById('profileEmpty').style.display=dlCount?'none':'block';
 
@@ -736,8 +739,8 @@ async function openProfile(id){
   document.getElementById('profileTr').innerHTML=trs.map(trCard).join('');
   document.getElementById('profileTrEmpty').style.display=trs.length?'none':'block';
 
-  document.querySelectorAll('#profileTabs .tab')[0].textContent='Скачивания ('+dlCount+')';
-  document.querySelectorAll('#profileTabs .tab')[1].textContent='Расшифровки ('+trs.length+')';
+  document.querySelectorAll('#profileTabs .tab')[0].textContent='دانلودها ('+dlCount+')';
+  document.querySelectorAll('#profileTabs .tab')[1].textContent='متن‌ها ('+trs.length+')';
   profileTab(profileTabMode);
   history.replaceState(null,'','#profile/'+id);
   showView('profile');
@@ -769,15 +772,15 @@ async function loadDownloads(dir){
     mediaCache[d.cache_id]=d;
     const name=(d.user_name||'').trim()||(d.username?'@'+d.username:'ID '+d.uploader_id);
     return '<tr>'+
-      '<td data-label="Файл" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
-      '<td data-label="Тип">'+typeBadge(d.media_type)+'</td>'+
-      '<td data-label="Пользователь"><a href="#profile" onclick="openProfile('+d.uploader_id+')">'+esc(name)+'</a></td>'+
-      '<td data-label="Платформа"><span class="badge">'+platformLabel(d.platform)+'</span></td>'+
-      '<td data-label="Когда" class="tiny">'+fmtDate(d.created_at)+'</td>'+
-      '<td data-label="Медиа">'+thumbCell(d)+'</td></tr>';
+      '<td data-label="فایل" class="url-cell mono" title="'+esc(d.url)+'">'+esc(d.url)+'</td>'+
+      '<td data-label="نوع">'+typeBadge(d.media_type)+'</td>'+
+      '<td data-label="کاربر"><a href="#profile" onclick="openProfile('+d.uploader_id+')">'+esc(name)+'</a></td>'+
+      '<td data-label="پلتفرم"><span class="badge">'+platformLabel(d.platform)+'</span></td>'+
+      '<td data-label="زمان" class="tiny">'+fmtDate(d.created_at)+'</td>'+
+      '<td data-label="رسانه">'+thumbCell(d)+'</td></tr>';
   }).join('');
   document.getElementById('dlEmpty').style.display=dls.length?'none':'block';
-  document.getElementById('dlInfo').textContent='Показано '+dlOffset+1+'–'+(dlOffset+dls.length);
+  document.getElementById('dlInfo').textContent='نمایش '+dlOffset+1+'–'+(dlOffset+dls.length);
 }
 
 /* ---------- РАСШИФРОВКИ ---------- */
@@ -787,14 +790,14 @@ async function loadTr(dir){
   const j=await api('/admin/api/transcriptions?limit='+PAGE+'&offset='+trOffset);
   if(!j) return;
   const trs=j.transcriptions||[];
-  document.getElementById('trCount').textContent=(j.total||0)+' расшифровок';
+  document.getElementById('trCount').textContent=(j.total||0)+' متن';
   document.getElementById('trList').innerHTML=trs.map(trCard).join('');
   document.getElementById('trEmpty').style.display=trs.length?'none':'block';
-  document.getElementById('trInfo').textContent='Показано '+trOffset+1+'–'+(trOffset+trs.length);
+  document.getElementById('trInfo').textContent='نمایش '+trOffset+1+'–'+(trOffset+trs.length);
 }
 function trCard(t){
   const name=(t.user_name||'').trim()||(t.username?'@'+t.username:'ID '+t.user_id);
-  const typeLabel = t.voice_type==='video_note'?'Видеосообщение':(t.cache_id?'Из файла':'Голосовое');
+  const typeLabel = t.voice_type==='video_note'?'پیام ویدیویی':(t.cache_id?'از فایل':'پیام صوتی');
   const typeCls = t.voice_type==='video_note'?'video_note':(t.cache_id?'audio':'voice');
   let player='';
   if(t.has_audio){
@@ -804,13 +807,13 @@ function trCard(t){
       player='<div class="tr-player"><audio controls preload="none" src="/admin/voice/'+t.id+'"></audio></div>';
     }
   } else if(t.cache_id){
-    player='<div class="tr-foot"><button class="pill pill-accent pill-sm" onclick="openCacheMedia('+t.cache_id+')">▶ Открыть исходный файл</button></div>';
+    player='<div class="tr-foot"><button class="pill pill-accent pill-sm" onclick="openCacheMedia('+t.cache_id+')">▶ باز کردن فایل اصلی</button></div>';
   }  return '<div class="tr-card">'+
     '<div class="tr-head"><img class="avatar-md" src="/admin/avatar/'+t.user_id+'" loading="lazy" alt="">'+
     '<div class="who"><div class="nm">'+esc(name)+'</div><div class="tg">'+fmtDate(t.created_at)+'</div></div>'+
     '<span class="badge '+typeCls+'">'+typeLabel+'</span></div>'+
     '<div class="tr-text" id="trt_'+t.id+'">'+esc(t.text)+'</div>'+
-    '<div class="tr-foot"><button class="toggle-text" onclick="var e=document.getElementById(\'trt_'+t.id+'\');e.classList.toggle(\'open\');this.textContent=e.classList.contains(\'open\')?\'Свернуть\':\'Показать полностью\';"><span>Раскрыть текст</span></button></div>'+
+    '<div class="tr-foot"><button class="toggle-text" onclick="var e=document.getElementById(\'trt_'+t.id+'\');e.classList.toggle(\'open\');this.textContent=e.classList.contains(\'open\')?\'بستن\':\'نمایش کامل\';"><span>نمایش متن</span></button></div>'+
     player+
     '</div>';
 }
@@ -838,10 +841,10 @@ async function loadAct(dir){
   const j=await api('/admin/api/activities?'+q.toString());
   if(!j) return;
   const acts=j.activities||[];
-  document.getElementById('actCount').textContent=(j.total||0)+' действий'+(actToday?' за сегодня':'');
+  document.getElementById('actCount').textContent=(j.total||0)+ ' رویداد'+(actToday?' امروز':'');
   document.getElementById('actList').innerHTML=acts.map(actCard).join('');
   document.getElementById('actEmpty').style.display=acts.length?'none':'block';
-  document.getElementById('actInfo').textContent='Показано '+actOffset+1+'–'+(actOffset+acts.length);
+  document.getElementById('actInfo').textContent='نمایش '+actOffset+1+'–'+(actOffset+acts.length);
 }
 function actSourceLabel(a){
   const s=a.source||'';
@@ -879,33 +882,33 @@ document.querySelectorAll('.nav a').forEach(a=>a.addEventListener('click',e=>{
 
 /* ---------- API CONSOLE ---------- */
 const API_ENDPOINTS = [
-  { id:'dl', method:'POST', path:'/api/download', title:'Скачать файл',
+  { id:'dl', method:'POST', path:'/api/download', title:'دانلود فایل',
     body:'json',
     params:[
-      {name:'url', label:'Ссылка (Instagram / TikTok / YouTube / SoundCloud)', type:'url'},
-      {name:'format', label:'Формат', type:'select', options:['original','mp3','note','voice']}
+      {name:'url', label:'پیوند (Instagram / TikTok / YouTube / SoundCloud)', type:'url'},
+      {name:'format', label:'قالب', type:'select', options:[{value:'original',label:'نسخهٔ اصلی'},{value:'mp3',label:'صوت MP3'},{value:'note',label:'ویدیوی گرد'},{value:'voice',label:'پیام صوتی'}]}
     ]},
-  { id:'tr', method:'POST', path:'/api/transcribe', title:'Расшифровка в текст',
+  { id:'tr', method:'POST', path:'/api/transcribe', title:'تبدیل گفتار به متن',
     body:'auto',
     params:[
-      {name:'file', label:'Файл (аудио/видео)', type:'file'},
-      {name:'url', label:'Или ссылка (когда файл не нужен)', type:'url'}
+      {name:'file', label:'فایل صوتی یا ویدیویی', type:'file'},
+      {name:'url', label:'یا پیوند (در صورت نداشتن فایل)', type:'url'}
     ]},
-  { id:'sum', method:'POST', path:'/api/summarize', title:'ИИ-саммари',
+  { id:'sum', method:'POST', path:'/api/summarize', title:'خلاصه‌سازی هوشمند',
     body:'json',
-    params:[{name:'text', label:'Текст', type:'textarea'}]},
-  { id:'clean', method:'POST', path:'/api/clean', title:'Привести текст в порядок',
+    params:[{name:'text', label:'متن', type:'textarea'}]},
+  { id:'clean', method:'POST', path:'/api/clean', title:'پاک‌سازی متن',
     body:'json',
-    params:[{name:'text', label:'Текст с артефактами распознавания', type:'textarea'}]},
-  { id:'qrmake', method:'POST', path:'/api/qr', title:'Создать QR-код',
+    params:[{name:'text', label:'متن دارای خطاهای تشخیص گفتار', type:'textarea'}]},
+  { id:'qrmake', method:'POST', path:'/api/qr', title:'ساخت کد QR',
     body:'json', returns:'png',
-    params:[{name:'text', label:'Текст или ссылка', type:'text'}]},
-  { id:'qrdec', method:'POST', path:'/api/qr/decode', title:'Распознать QR-код',
+    params:[{name:'text', label:'متن یا پیوند', type:'text'}]},
+  { id:'qrdec', method:'POST', path:'/api/qr/decode', title:'خواندن کد QR',
     body:'form', returns:'json',
-    params:[{name:'file', label:'Изображение с QR', type:'file'}]}
+    params:[{name:'file', label:'تصویر دارای کد QR', type:'file'}]}
 ];
 function apiVal(id,name){ const el=document.getElementById('api_'+id+'_'+name); return el?el.value:''; }
-function apiSize(b){ const mb=b/1048576; return mb>=1?mb.toFixed(2)+' МБ':Math.round(b/1024)+' КБ'; }
+function apiSize(b){ const mb=b/1048576; return mb>=1?mb.toFixed(2)+' مگابایت':Math.round(b/1024)+' کیلوبایت'; }
 function buildApiPage(){
   const wrap=document.getElementById('apiList');
   if(!wrap) return;
@@ -913,12 +916,12 @@ function buildApiPage(){
     const fields=e.params.map(p=>{
       const fid='api_'+e.id+'_'+p.name;
       if(p.type==='file') return '<div class="api-file"><label for="'+fid+'">'+p.label+'</label><br><input type="file" id="'+fid+'"></div>';
-      if(p.type==='select') return '<select id="'+fid+'">'+p.options.map(o=>'<option>'+o+'</option>').join('')+'</select>';
+      if(p.type==='select') return '<select id="'+fid+'">'+p.options.map(o=>'<option value="'+o.value+'">'+o.label+'</option>').join('')+'</select>';
       if(p.type==='textarea') return '<textarea id="'+fid+'" placeholder="'+p.label+'" style="flex:1;min-width:260px;min-height:90px"></textarea>';
       return '<input id="'+fid+'" type="'+(p.type||'text')+'" placeholder="'+p.label+'" style="flex:1;min-width:220px">';
     }).join('');
     return '<div class="api-card"><div class="api-title"><code>'+e.method+' '+e.path+'</code><b>'+e.title+'</b></div>'+
-      '<div class="api-row">'+fields+'<button class="pill pill-accent" onclick="apiSend(\''+e.id+'\')">Отправить</button></div>'+
+      '<div class="api-row">'+fields+'<button class="pill pill-accent" onclick="apiSend(\''+e.id+'\')">ارسال</button></div>'+
       '<div class="api-out" id="api_out_'+e.id+'"></div></div>';
   }).join('');
 }
@@ -953,7 +956,7 @@ async function apiSend(id){
       const j=await r.json();
       let html='<b>HTTP '+r.status+'</b>\n'+JSON.stringify(j,null,2);
       if(j.files&&Array.isArray(j.files)){
-        html+='\n\n<b>Файлы:</b>\n'+j.files.map(f=>'• '+f.name+' ('+apiSize(f.size)+', '+f.type+') → '+f.url).join('\n');
+        html+='\n\n<b>فایل‌ها:</b>\n'+j.files.map(f=>'• '+f.name+' ('+apiSize(f.size)+', '+f.type+') → '+f.url).join('\n');
       }
       out.textContent=html;
       if(j.files&&Array.isArray(j.files)){
